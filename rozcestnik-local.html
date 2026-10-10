@@ -1,0 +1,1429 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rozcestník</title>
+<style>
+/* ============================================================
+   TOKENY — tmavě modrá "řídicí místnost", jeden studený akcent
+   ============================================================ */
+:root{
+  --ink:#080f1c;            /* pozadí stránky */
+  --surface:#0f1c31;        /* karty sekcí */
+  --surface-2:#152741;      /* tlačítka, řádky */
+  --line:#22375c;           /* linky a rámečky */
+  --line-soft:#1a2b49;
+  --text:#dfe8f7;
+  --muted:#8298bb;
+  --accent:#4fd8c8;         /* interaktivní prvky */
+  --accent-dim:#1d5a56;
+  --warn:#f0a64a;           /* výchozí sekce "K rozšíření" */
+  --danger:#f0637a;
+
+  --r:10px;
+  --r-sm:7px;
+  --pad:14px;
+
+  --font-ui:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,-apple-system,"Helvetica Neue",sans-serif;
+  --font-mono:ui-monospace,"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  background:
+    radial-gradient(1100px 600px at 82% -12%, rgba(79,216,200,.10), transparent 60%),
+    radial-gradient(900px 500px at 8% 108%, rgba(79,216,200,.05), transparent 60%),
+    var(--ink);
+  color:var(--text);
+  font-family:var(--font-ui);
+  font-size:15px;
+  line-height:1.45;
+  -webkit-font-smoothing:antialiased;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:inherit;text-decoration:none}
+
+/* popisky ve stylu terminálu — nesou informaci, ne dekoraci */
+.eyebrow{
+  font-family:var(--font-mono);
+  font-size:10.5px;
+  letter-spacing:.18em;
+  text-transform:uppercase;
+  color:var(--muted);
+}
+
+/* ============================================================
+   HLAVIČKA + PANEL (vpravo nahoře, na všech stránkách)
+   ============================================================ */
+.topbar{
+  position:sticky; top:0; z-index:40;
+  display:flex; align-items:center; gap:16px;
+  padding:12px 20px;
+  background:rgba(8,15,28,.86);
+  backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line-soft);
+}
+.brand{display:flex; align-items:baseline; gap:9px; flex:0 0 auto}
+.brand b{font-size:17px; font-weight:650; letter-spacing:-.015em}
+.brand .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+
+.search{position:relative; flex:1 1 auto; max-width:520px}
+.search input{
+  width:100%; padding:9px 34px 9px 34px;
+  background:var(--surface); border:1px solid var(--line);
+  border-radius:99px; outline:none;
+}
+.search input:focus{border-color:var(--accent); box-shadow:0 0 0 3px rgba(79,216,200,.13)}
+.search .icon{position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--muted)}
+.search kbd{
+  position:absolute; right:9px; top:50%; transform:translateY(-50%);
+  font-family:var(--font-mono); font-size:10px; color:var(--muted);
+  border:1px solid var(--line); border-radius:5px; padding:1px 5px;
+}
+
+/* panel tlačítek */
+.panel{margin-left:auto; display:flex; align-items:center; gap:8px; flex:0 0 auto}
+.panel .sep{width:1px;height:22px;background:var(--line-soft)}
+
+/* ukazatel datového souboru */
+.chip{
+  display:inline-flex; align-items:center; gap:6px; max-width:190px;
+  padding:6px 11px; border-radius:99px;
+  background:transparent; border:1px solid var(--line-soft);
+  color:var(--muted); font-family:var(--font-mono); font-size:11px;
+  cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.chip::before{content:"●"; color:var(--accent); font-size:9px}
+.chip:hover{border-color:var(--accent); color:var(--text)}
+.chip.warn{color:var(--warn); border-color:rgba(240,166,74,.4)}
+.chip.warn::before{color:var(--warn)}
+
+.btn{
+  display:inline-flex; align-items:center; gap:7px;
+  padding:8px 12px; border-radius:var(--r-sm);
+  background:var(--surface-2); border:1px solid var(--line);
+  cursor:pointer; white-space:nowrap;
+  transition:border-color .13s, background .13s, transform .13s;
+}
+.btn:hover{border-color:var(--accent); background:#193050}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.btn.primary{background:var(--accent-dim); border-color:var(--accent)}
+.btn.ghost{background:transparent}
+.btn.icon{padding:8px 10px}
+.btn .plus{color:var(--accent); font-weight:700}
+
+/* ============================================================
+   LIŠTA PODSTRÁNEK
+   ============================================================ */
+.pages{
+  display:flex; gap:6px; align-items:center;
+  padding:12px 20px 0; overflow-x:auto; scrollbar-width:thin;
+}
+.tab{
+  display:inline-flex; align-items:center; gap:8px;
+  padding:7px 13px; border-radius:99px;
+  border:1px solid var(--line-soft); background:transparent;
+  color:var(--muted); cursor:pointer; white-space:nowrap;
+  transition:color .13s, border-color .13s, background .13s;
+}
+.tab:hover{color:var(--text); border-color:var(--line)}
+.tab[aria-current="true"]{color:var(--ink); background:var(--accent); border-color:var(--accent); font-weight:600}
+.tab .n{font-family:var(--font-mono); font-size:11px; opacity:.75}
+
+/* ============================================================
+   PLOCHA SE SEKCEMI
+   ============================================================ */
+main{padding:18px 20px 90px}
+.page-head{display:flex; align-items:baseline; gap:12px; margin:6px 2px 16px}
+.page-head h1{margin:0; font-size:24px; font-weight:650; letter-spacing:-.02em}
+
+.board{
+  display:grid; gap:14px;
+  grid-template-columns:repeat(auto-fill, minmax(252px,1fr));
+  align-items:start;
+}
+.section{
+  background:var(--surface);
+  border:1px solid var(--line-soft);
+  border-radius:var(--r);
+  overflow:hidden;
+}
+.section.is-default{border-color:rgba(240,166,74,.35)}
+.section-head{
+  display:flex; align-items:center; gap:8px;
+  padding:11px var(--pad) 9px;
+  border-bottom:1px solid var(--line-soft);
+}
+.section-head h2{margin:0; font-size:14px; font-weight:640; letter-spacing:-.01em; flex:1 1 auto;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.section.is-default .section-head h2{color:var(--warn)}
+.count{font-family:var(--font-mono); font-size:11px; color:var(--muted)}
+.mini{
+  border:0; background:transparent; color:var(--muted);
+  cursor:pointer; padding:3px 5px; border-radius:5px; line-height:1;
+}
+.mini:hover{color:var(--text); background:var(--surface-2)}
+.mini.del:hover{color:var(--danger)}
+
+.links{list-style:none; margin:0; padding:8px}
+.link{position:relative; display:flex; align-items:center; border-radius:var(--r-sm)}
+.link + .link{margin-top:5px}
+.link a{
+  flex:1 1 auto; display:flex; align-items:center; gap:9px;
+  padding:8px 9px; border-radius:var(--r-sm);
+  background:var(--surface-2); border:1px solid transparent;
+  min-width:0; transition:border-color .13s, background .13s;
+}
+.link a:hover{border-color:var(--accent); background:#193050}
+.link .label{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px}
+.link .host{margin-left:auto; font-family:var(--font-mono); font-size:10px; color:var(--muted);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:38%}
+.fav{
+  flex:0 0 auto; width:18px; height:18px; border-radius:5px;
+  display:grid; place-items:center; font-size:10px; font-weight:700;
+  background:var(--line); color:var(--text); text-transform:uppercase;
+}
+img.fav{object-fit:contain; background:transparent}
+.row-actions{
+  position:absolute; right:7px; top:50%; transform:translateY(-50%);
+  display:none; gap:2px; background:#193050; border-radius:6px; padding:2px;
+}
+.link:hover .row-actions, .link:focus-within .row-actions{display:flex}
+
+/* přetahování */
+.handle{
+  flex:0 0 auto; cursor:grab; color:var(--muted);
+  font-size:12px; line-height:1; padding:2px 3px; border-radius:4px;
+}
+.handle:hover{color:var(--accent); background:var(--surface-2)}
+.handle:active{cursor:grabbing}
+.link{cursor:grab}
+.link.dragging, .section.dragging, .tab.dragging{opacity:.4}
+.links.drop-target{outline:1px dashed var(--accent); outline-offset:-3px; border-radius:var(--r-sm)}
+.link.drop-before{box-shadow:0 -2px 0 var(--accent)}
+.link.drop-after{box-shadow:0 2px 0 var(--accent)}
+.section.drop-before{box-shadow:-3px 0 0 var(--accent)}
+.section.drop-after{box-shadow:3px 0 0 var(--accent)}
+.tab.drop-into{border-color:var(--accent); color:var(--accent)}
+.tab.drop-before{box-shadow:-2px 0 0 var(--accent)}
+.tab.drop-after{box-shadow:2px 0 0 var(--accent)}
+
+.section-foot{padding:0 8px 8px}
+.expand{
+  width:100%; padding:7px; border-radius:var(--r-sm);
+  border:1px dashed var(--line); background:transparent; color:var(--muted);
+  cursor:pointer; font-family:var(--font-mono); font-size:11px; letter-spacing:.06em;
+}
+.expand:hover{color:var(--text); border-color:var(--accent)}
+.empty-slot{padding:10px 9px; color:var(--muted); font-size:13px}
+
+/* prázdné stavy = výzva k akci */
+.empty{
+  border:1px dashed var(--line); border-radius:var(--r);
+  padding:34px 20px; text-align:center; color:var(--muted);
+  max-width:520px;
+}
+.empty p{margin:6px 0 16px}
+
+/* ============================================================
+   VÝSLEDKY HLEDÁNÍ
+   ============================================================ */
+.results{max-width:760px}
+.result{
+  display:flex; align-items:center; gap:11px;
+  padding:10px 12px; margin-bottom:6px;
+  background:var(--surface); border:1px solid var(--line-soft); border-radius:var(--r-sm);
+}
+.result:hover, .result.hit{border-color:var(--accent)}
+.result .where{margin-left:auto; font-family:var(--font-mono); font-size:10.5px; color:var(--muted); text-align:right}
+mark{background:rgba(79,216,200,.22); color:var(--text); border-radius:3px; padding:0 2px}
+
+/* ============================================================
+   DIALOG
+   ============================================================ */
+dialog{
+  border:1px solid var(--line); border-radius:var(--r);
+  background:var(--surface); color:var(--text);
+  padding:0; width:min(440px, calc(100vw - 32px));
+}
+dialog::backdrop{background:rgba(4,8,16,.7); backdrop-filter:blur(2px)}
+.dlg-head{padding:16px 18px 4px}
+.dlg-head h3{margin:4px 0 0; font-size:17px; font-weight:640; letter-spacing:-.01em}
+form.dlg{padding:14px 18px 16px; display:grid; gap:12px}
+label{display:grid; gap:5px}
+label span{font-family:var(--font-mono); font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted)}
+input[type=text],input[type=url],select,textarea{
+  width:100%; padding:9px 11px; border-radius:var(--r-sm);
+  background:var(--ink); border:1px solid var(--line); outline:none;
+}
+textarea{min-height:150px; font-family:var(--font-mono); font-size:12px; resize:vertical}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+.hint{font-size:12px; color:var(--muted)}
+.dlg-foot{display:flex; gap:8px; justify-content:flex-end; margin-top:4px}
+
+/* ============================================================
+   STAV / TOAST
+   ============================================================ */
+.toast{
+  position:fixed; left:50%; bottom:22px; transform:translate(-50%,14px);
+  padding:9px 15px; border-radius:99px;
+  background:var(--surface-2); border:1px solid var(--line);
+  opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; z-index:60;
+  font-size:13px;
+}
+.toast.show{opacity:1; transform:translate(-50%,0)}
+.banner{
+  margin:12px 20px 0; padding:10px 14px; border-radius:var(--r-sm);
+  border:1px solid rgba(240,166,74,.4); background:rgba(240,166,74,.08);
+  color:var(--warn); font-size:13px;
+}
+
+@media (max-width:760px){
+  .brand b{display:none}
+  .panel .txt{display:none}
+  .panel .btn{padding:8px 10px}
+  .search kbd{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none !important}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="dot"></span><b>Rozcestník</b></div>
+
+  <div class="search">
+    <span class="icon">⌕</span>
+    <input id="q" type="text" placeholder="Hledat odkaz…" autocomplete="off" spellcheck="false">
+    <kbd>Ctrl K</kbd>
+  </div>
+
+  <!-- panel tlačítek: vpravo nahoře, viditelný na hlavní i všech podstránkách -->
+  <div class="panel">
+    <button class="chip" id="fileChip" title="Datový soubor">Nepřipojeno</button>
+    <button class="btn primary" id="addLink"><span class="plus">+</span><span class="txt">Odkaz</span></button>
+    <button class="btn" id="addSection"><span class="plus">+</span><span class="txt">Sekce</span></button>
+    <button class="btn" id="addPage"><span class="plus">+</span><span class="txt">Podstránka</span></button>
+    <div class="sep"></div>
+    <button class="btn icon ghost" id="more" title="Další akce">⋯</button>
+  </div>
+</header>
+
+<div id="storageBanner"></div>
+
+<nav class="pages" id="pages" aria-label="Podstránky"></nav>
+
+<main>
+  <div class="page-head" id="pageHead"></div>
+  <div id="view"></div>
+</main>
+
+<div class="toast" id="toast"></div>
+<dialog id="dlg"></dialog>
+
+<script>
+/* ==============================================================
+   ÚLOŽIŠTĚ — data leží v JSON souboru ve tvé složce.
+   Zápis jde přes File System Access API, odkaz na soubor
+   (FileSystemFileHandle) přežívá restart v IndexedDB.
+   ============================================================== */
+const FS_OK = typeof window.showSaveFilePicker === "function";
+const FILE_TYPES = [{ description:"Rozcestník (JSON)", accept:{ "application/json":[".json"] } }];
+
+let handle = null;         // odkaz na datový soubor
+let lastMod = 0;           // čas poslední známé verze na disku
+let writing = false;       // právě probíhá zápis
+let pending = false;       // během zápisu přišla další změna
+
+/* --- drobné IndexedDB úložiště jen pro handle --- */
+const IDB_NAME = "rozcestnik", IDB_STORE = "handles", IDB_KEY = "dataFile";
+function idb(){
+  return new Promise((res, rej)=>{
+    const r = indexedDB.open(IDB_NAME, 1);
+    r.onupgradeneeded = ()=> r.result.createObjectStore(IDB_STORE);
+    r.onsuccess = ()=> res(r.result);
+    r.onerror   = ()=> rej(r.error);
+  });
+}
+function idbOp(mode, fn){
+  return idb().then(db => new Promise((res, rej)=>{
+    const req = fn(db.transaction(IDB_STORE, mode).objectStore(IDB_STORE));
+    req.onsuccess = ()=> res(req.result);
+    req.onerror   = ()=> rej(req.error);
+  }));
+}
+const handleLoad   = ()=> idbOp("readonly",  st => st.get(IDB_KEY));
+const handleStore  = h => idbOp("readwrite", st => st.put(h, IDB_KEY));
+const handleForget = ()=> idbOp("readwrite", st => st.delete(IDB_KEY));
+
+/* --- oprávnění: dotaz bez gesta, žádost jen po kliknutí --- */
+async function hasPermission(h){
+  return (await h.queryPermission({ mode:"readwrite" })) === "granted";
+}
+async function askPermission(h){
+  return (await h.requestPermission({ mode:"readwrite" })) === "granted";
+}
+
+/* --- čtení a zápis --- */
+async function readFile(){
+  const file = await handle.getFile();
+  lastMod = file.lastModified;
+  const text = (await file.text()).trim();
+  return text ? JSON.parse(text) : null;
+}
+async function writeFile(){
+  const w = await handle.createWritable();
+  await w.write(JSON.stringify(state, null, 2));
+  await w.close();
+  lastMod = (await handle.getFile()).lastModified;
+}
+
+let saveTimer = null;
+function save(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, 400);
+}
+async function flush(){
+  if(!handle){ setChip("Nepřipojeno", true); return; }
+  if(writing){ pending = true; return; }
+  writing = true;
+  try{
+    await writeFile();
+    setChip(handle.name);
+  }catch(err){
+    setChip("Zápis selhal", true);
+    toast("Do souboru se nepodařilo zapsat — zkontroluj oprávnění");
+  }finally{
+    writing = false;
+    if(pending){ pending = false; flush(); }
+  }
+}
+
+/* --- připojení souboru (vyžaduje kliknutí uživatele) --- */
+async function pickFile(create){
+  try{
+    const h = create
+      ? await window.showSaveFilePicker({ suggestedName:"rozcestnik.json", types:FILE_TYPES })
+      : (await window.showOpenFilePicker({ types:FILE_TYPES, multiple:false }))[0];
+    handle = h;
+    await handleStore(h);
+
+    const data = await readFile();
+    if(data && Array.isArray(data.pages) && data.pages.length){
+      state = data;                       // obsah souboru má přednost
+      activePageId = homePage().id;
+      toast(`Načteno ze souboru ${h.name}`);
+    }else{
+      await writeFile();                  // prázdný nebo nový soubor — založíme obsah
+      toast(`Založeno v ${h.name}`);
+    }
+    banner("");
+    setChip(h.name);
+    render();
+  }catch(err){
+    if(err && err.name !== "AbortError") toast("Soubor se nepodařilo otevřít");
+  }
+}
+
+async function detachFile(){
+  await handleForget();
+  handle = null;
+  setChip("Nepřipojeno", true);
+  bannerConnect("Rozcestník není připojen k souboru. Změny se nikam neukládají.");
+}
+
+/* --- dialog pro výběr souboru --- */
+function connectDialog(){
+  dlg.innerHTML = `
+    <div class="dlg-head"><div class="eyebrow">Datový soubor</div><h3>Kam ukládat rozcestník?</h3></div>
+    <form class="dlg" method="dialog">
+      <p class="hint" style="margin:0">Vyber si ve své složce soubor <b>rozcestnik.json</b>. Aplikace do něj zapisuje přímo při každé změně. Když v souboru už obsah je, přepíše to, co máš teď na obrazovce.</p>
+      <div class="dlg-foot" style="justify-content:space-between">
+        <button type="button" class="btn ghost" data-cancel>Zrušit</button>
+        <span style="display:flex;gap:8px">
+          <button type="button" class="btn" data-open>Otevřít existující</button>
+          <button type="button" class="btn primary" data-create>Založit nový</button>
+        </span>
+      </div>
+    </form>`;
+  dlg.querySelector("[data-cancel]").onclick = ()=> dlg.close();
+  dlg.querySelector("[data-open]").onclick   = ()=>{ dlg.close(); pickFile(false); };
+  dlg.querySelector("[data-create]").onclick = ()=>{ dlg.close(); pickFile(true); };
+  dlg.showModal();
+}
+
+/* --- stavový proužek a chip v hlavičce --- */
+function banner(html){
+  document.getElementById("storageBanner").innerHTML = html ? `<div class="banner">${html}</div>` : "";
+}
+function bannerConnect(text){
+  banner(`${esc(text)} <button class="btn" id="connectBtn" style="margin-left:10px;padding:5px 10px">Připojit soubor</button>`);
+  const b = document.getElementById("connectBtn");
+  if(b) b.onclick = connectDialog;
+}
+function setChip(text, warn){
+  const el = document.getElementById("fileChip");
+  if(!el) return;
+  el.textContent = text;
+  el.classList.toggle("warn", !!warn);
+  el.title = handle ? "Datový soubor — klikni pro změnu" : "Není připojen žádný soubor";
+}
+
+/* --- start úložiště --- */
+async function initStorage(){
+  if(location.protocol === "file:"){
+    banner("Otevřeno přes <b>file://</b> — v tomto režimu prohlížeč zápis do souboru nepovolí. Spusť ve složce <code>python3 -m http.server 8080</code> a otevři <code>http://localhost:8080/rozcestnik-local.html</code>.");
+    setChip("Nepřipojeno", true);
+    return;
+  }
+  if(!FS_OK){
+    banner("Tenhle prohlížeč neumí zapisovat do souboru (potřebuje Chrome nebo Edge). Změny platí jen v tomto okně — ulož si je přes <b>⋯ → Exportovat</b>.");
+    setChip("Jen v paměti", true);
+    return;
+  }
+  let stored = null;
+  try{ stored = await handleLoad(); }catch(err){ stored = null; }
+
+  if(!stored){
+    bannerConnect("Zatím není vybraný datový soubor.");
+    setChip("Nepřipojeno", true);
+    return;
+  }
+  if(await hasPermission(stored)){
+    handle = stored;
+    try{
+      const data = await readFile();
+      if(data && Array.isArray(data.pages) && data.pages.length) state = data;
+      setChip(stored.name);
+      banner("");
+    }catch(err){
+      setChip("Čtení selhalo", true);
+      bannerConnect(`Soubor ${stored.name} se nepodařilo přečíst — možná se přesunul.`);
+      handle = null;
+    }
+  }else{
+    // oprávnění se po restartu prohlížeče ztrácí, obnovit ho smí jen klik
+    bannerConnect(`Prohlížeč čeká na potvrzení přístupu k souboru ${stored.name}.`);
+    setChip("Čeká na potvrzení", true);
+    document.getElementById("connectBtn").onclick = async ()=>{
+      if(await askPermission(stored)){
+        handle = stored;
+        const data = await readFile();
+        if(data && Array.isArray(data.pages) && data.pages.length){ state = data; activePageId = homePage().id; }
+        banner(""); setChip(stored.name); render();
+      }else{
+        connectDialog();
+      }
+    };
+  }
+}
+
+/* --- soubor mohl změnit git, editor nebo druhé okno --- */
+window.addEventListener("focus", async ()=>{
+  if(!handle || writing) return;
+  try{
+    const file = await handle.getFile();
+    if(file.lastModified > lastMod + 50){
+      const text = (await file.text()).trim();
+      const data = text ? JSON.parse(text) : null;
+      if(data && Array.isArray(data.pages)){
+        state = data;
+        if(!pageById(activePageId)) activePageId = homePage().id;
+        lastMod = file.lastModified;
+        render();
+        toast("Soubor se změnil zvenčí — načteno znovu");
+      }
+    }
+  }catch(err){ /* soubor je zrovna nedostupný, zkusíme příště */ }
+});
+
+/* ==============================================================
+   DATA
+   ============================================================== */
+const DEFAULT_SECTION = "K rozšíření";
+const uid = () => Math.random().toString(36).slice(2,10);
+
+function blankState(){
+  return {
+    version:1,
+    pages:[{ id:uid(), name:"Hlavní stránka", sections:[{ id:uid(), name:DEFAULT_SECTION, links:[] }] }]
+  };
+}
+
+let state = blankState();
+let activePageId = null;
+let query = "";
+const expanded = new Set();   // rozbalené sekce — jen za běhu, neukládá se
+const PREVIEW = 5;            // kolik tlačítek je vidět ve sbalené sekci
+
+const homePage   = () => state.pages[0];
+const activePage = () => state.pages.find(p => p.id === activePageId) || homePage();
+const pageById   = id => state.pages.find(p => p.id === id);
+
+/** Najde nebo vytvoří sekci "K rozšíření" — záchytný bod pro odkazy bez zařazení. */
+function defaultSection(page){
+  let s = page.sections.find(x => x.name === DEFAULT_SECTION);
+  if(!s){ s = { id:uid(), name:DEFAULT_SECTION, links:[] }; page.sections.unshift(s); }
+  return s;
+}
+
+/* ==============================================================
+   POMOCNÉ FUNKCE
+   ============================================================== */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function normalizeUrl(raw){
+  const v = String(raw||"").trim();
+  if(!v) return "";
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(v) || v.startsWith("mailto:") ? v : "https://" + v;
+}
+function hostOf(url){
+  try{ return new URL(normalizeUrl(url)).hostname.replace(/^www\./,""); }
+  catch(e){ return ""; }
+}
+/** Z URL odvodí čitelný název, když ho uživatel nevyplní. */
+function labelFromUrl(url){
+  const h = hostOf(url);
+  if(!h) return url;
+  const core = h.split(".").slice(0,-1).join(".") || h;
+  return core.charAt(0).toUpperCase() + core.slice(1);
+}
+
+function toast(msg){
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(()=>t.classList.remove("show"), 2200);
+}
+
+/* ==============================================================
+   DIALOG — jeden prvek, obsah se staví podle potřeby
+   ============================================================== */
+const dlg = document.getElementById("dlg");
+
+/**
+ * fields: [{name, label, type:"text|url|select|textarea", value, options:[{value,label}], hint, required}]
+ * Vrací Promise s objektem hodnot, nebo null při zrušení.
+ */
+function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false }){
+  return new Promise(resolve=>{
+    const body = fields.map(f=>{
+      if(f.type === "select"){
+        const opts = f.options.map(o =>
+          `<option value="${esc(o.value)}"${o.value===f.value?" selected":""}>${esc(o.label)}</option>`).join("");
+        return `<label><span>${esc(f.label)}</span><select name="${f.name}">${opts}</select>${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
+      }
+      if(f.type === "textarea"){
+        return `<label><span>${esc(f.label)}</span><textarea name="${f.name}" spellcheck="false">${esc(f.value||"")}</textarea>${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
+      }
+      if(f.type === "file"){
+        return `<label><span>${esc(f.label)}</span>
+          <input type="file" name="${f.name}" accept="${esc(f.accept||"")}" style="padding:8px 0">
+          ${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
+      }
+      return `<label><span>${esc(f.label)}</span>
+        <input type="text" name="${f.name}" value="${esc(f.value||"")}" placeholder="${esc(f.placeholder||"")}" autocomplete="off" spellcheck="false">
+        ${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
+    }).join("");
+
+    dlg.innerHTML = `
+      <div class="dlg-head"><div class="eyebrow">${esc(eyebrow||"")}</div><h3>${esc(title)}</h3></div>
+      <form class="dlg" method="dialog">
+        ${body}
+        <div class="dlg-foot">
+          <button type="button" class="btn ghost" data-cancel>Zrušit</button>
+          <button type="submit" class="btn primary">${esc(submitLabel)}</button>
+        </div>
+      </form>`;
+
+    const form = dlg.querySelector("form");
+    if(danger) dlg.querySelector('button[type=submit]').style.borderColor = "var(--danger)";
+
+    form.querySelector("[data-cancel]").onclick = ()=>{ dlg.close(); resolve(null); };
+    form.onsubmit = async e=>{
+      e.preventDefault();
+      const out = {};
+      for(const f of fields){
+        const el = form.elements[f.name];
+        if(f.type === "file"){
+          const file = el && el.files && el.files[0];
+          out[f.name] = file ? await file.text() : "";   // obsah souboru jako text
+        }else{
+          out[f.name] = (el?.value || "").trim();
+        }
+      }
+      dlg.close(); resolve(out);
+    };
+    dlg.addEventListener("close", ()=>resolve(null), { once:true });
+    dlg.showModal();
+    const first = form.querySelector("input,select,textarea");
+    if(first){ first.focus(); if(first.select) first.select(); }
+  });
+}
+
+function confirmDialog(title, text, okLabel="Smazat"){
+  return new Promise(resolve=>{
+    dlg.innerHTML = `
+      <div class="dlg-head"><div class="eyebrow">Potvrzení</div><h3>${esc(title)}</h3></div>
+      <form class="dlg" method="dialog">
+        <p class="hint" style="margin:0">${esc(text)}</p>
+        <div class="dlg-foot">
+          <button type="button" class="btn ghost" data-cancel>Ponechat</button>
+          <button type="submit" class="btn" style="border-color:var(--danger);color:var(--danger)">${esc(okLabel)}</button>
+        </div>
+      </form>`;
+    dlg.querySelector("[data-cancel]").onclick = ()=>{ dlg.close(); resolve(false); };
+    dlg.querySelector("form").onsubmit = e=>{ e.preventDefault(); dlg.close(); resolve(true); };
+    dlg.addEventListener("close", ()=>resolve(false), { once:true });
+    dlg.showModal();
+  });
+}
+
+/* ==============================================================
+   AKCE — přidávání
+   ============================================================== */
+async function actionAddPage(){
+  const r = await openForm({
+    eyebrow:"Nová podstránka", title:"Jak se má jmenovat?",
+    fields:[{ name:"name", label:"Název podstránky", placeholder:"např. Práce, Nákupy, Dokumentace" }],
+    submitLabel:"Vytvořit"
+  });
+  if(!r) return;
+  const name = r.name || "Bez názvu";
+  const page = { id:uid(), name, sections:[{ id:uid(), name:DEFAULT_SECTION, links:[] }] };
+  state.pages.push(page);
+  activePageId = page.id;
+  save(); render();
+  toast(`Podstránka „${name}“ vytvořena`);
+}
+
+async function actionAddSection(){
+  const r = await openForm({
+    eyebrow:"Nová sekce", title:"Sekce na podstránce",
+    fields:[
+      { name:"name", label:"Název sekce", placeholder:"např. Dokumentace" },
+      { name:"page", label:"Podstránka", type:"select", value:activePage().id,
+        options:state.pages.map(p=>({ value:p.id, label:p.name })),
+        hint:"Když nevybereš, sekce vznikne na hlavní stránce." }
+    ],
+    submitLabel:"Vytvořit"
+  });
+  if(!r) return;
+  const page = pageById(r.page) || homePage();
+  const name = r.name || "Bez názvu";
+  page.sections.push({ id:uid(), name, links:[] });
+  activePageId = page.id;
+  save(); render();
+  toast(`Sekce „${name}“ přidána`);
+}
+
+/** Přidání odkazu s kaskádou: nevybraná stránka → hlavní, nevybraná sekce → „K rozšíření“. */
+async function actionAddLink(presetPageId, presetSectionId){
+  const pid = presetPageId || activePage().id;
+  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${DEFAULT_SECTION}) —` }];
+  const collect = p => p.sections.map(s => ({ value:`${p.id}:${s.id}`, label:s.name }));
+  state.pages.forEach(p => sectionOptions.push(...collect(p).map(o => ({
+    value:o.value, label: p.id===pid ? o.label : `${p.name} › ${o.label}`
+  }))));
+
+  const r = await openForm({
+    eyebrow:"Nový odkaz", title:"Vytvořit tlačítko",
+    fields:[
+      { name:"url", label:"Adresa", placeholder:"docs.laravel.com" },
+      { name:"label", label:"Popisek", placeholder:"Nepovinné — doplní se z adresy" },
+      { name:"page", label:"Podstránka", type:"select", value:pid,
+        options:state.pages.map(p=>({ value:p.id, label:p.name })) },
+      { name:"section", label:"Sekce", type:"select",
+        value: presetSectionId ? `${pid}:${presetSectionId}` : "",
+        options:sectionOptions,
+        hint:"Bez výběru spadne odkaz do sekce „K rozšíření“ zvolené stránky." }
+    ],
+    submitLabel:"Vytvořit tlačítko"
+  });
+  if(!r) return;
+  if(!r.url){ toast("Adresa je povinná"); return; }
+
+  let page = pageById(r.page) || homePage();
+  let section = null;
+  if(r.section){
+    const [pIdSel, sIdSel] = r.section.split(":");
+    const p2 = pageById(pIdSel);
+    const s2 = p2 && p2.sections.find(s => s.id === sIdSel);
+    if(s2){ page = p2; section = s2; }   // sekce vyhrává nad výběrem stránky
+  }
+  if(!section) section = defaultSection(page);
+
+  const url = normalizeUrl(r.url);
+  section.links.push({ id:uid(), label:r.label || labelFromUrl(url), url });
+  activePageId = page.id;
+  save(); render();
+  toast(`Uloženo do „${page.name} › ${section.name}“`);
+}
+
+/* ==============================================================
+   AKCE — úpravy a mazání
+   ============================================================== */
+async function editLink(pageId, sectionId, linkId){
+  const page = pageById(pageId);
+  const section = page.sections.find(s => s.id === sectionId);
+  const link = section.links.find(l => l.id === linkId);
+
+  const opts = [];
+  state.pages.forEach(p => p.sections.forEach(s => opts.push({ value:`${p.id}:${s.id}`, label:`${p.name} › ${s.name}` })));
+
+  const r = await openForm({
+    eyebrow:"Úprava odkazu", title:link.label,
+    fields:[
+      { name:"label", label:"Popisek", value:link.label },
+      { name:"url", label:"Adresa", value:link.url },
+      { name:"target", label:"Umístění", type:"select", value:`${pageId}:${sectionId}`, options:opts,
+        hint:"Změnou umístění odkaz přesuneš." }
+    ]
+  });
+  if(!r) return;
+
+  const [pTo, sTo] = r.target.split(":");
+  link.label = r.label || labelFromUrl(r.url);
+  link.url = normalizeUrl(r.url);
+
+  if(pTo !== pageId || sTo !== sectionId){
+    section.links = section.links.filter(l => l.id !== linkId);
+    pageById(pTo).sections.find(s => s.id === sTo).links.push(link);
+  }
+  save(); render();
+  toast("Odkaz upraven");
+}
+
+async function deleteLink(pageId, sectionId, linkId){
+  const section = pageById(pageId).sections.find(s => s.id === sectionId);
+  const link = section.links.find(l => l.id === linkId);
+  if(!await confirmDialog("Smazat odkaz", `„${link.label}“ zmizí z této sekce.`)) return;
+  section.links = section.links.filter(l => l.id !== linkId);
+  save(); render(); toast("Odkaz smazán");
+}
+
+async function renameSection(pageId, sectionId){
+  const page = pageById(pageId);
+  const idx = page.sections.findIndex(s => s.id === sectionId);
+  const section = page.sections[idx];
+  const r = await openForm({ eyebrow:"Sekce", title:"Upravit sekci",
+    fields:[
+      { name:"name", label:"Název sekce", value:section.name },
+      { name:"pos", label:"Pozice", type:"select", value:String(idx),
+        options:page.sections.map((s,i)=>({ value:String(i), label:`${i+1}. — ${s.name}` })),
+        hint:"Alternativa k přetahování za úchyt ⠿." }
+    ] });
+  if(!r || !r.name) return;
+  section.name = r.name;
+  moveInArray(page.sections, idx, Number(r.pos));
+  save(); render();
+}
+
+async function deleteSection(pageId, sectionId){
+  const page = pageById(pageId);
+  const section = page.sections.find(s => s.id === sectionId);
+  const n = section.links.length;
+  const msg = n ? `Sekce obsahuje ${n} odkazů. Smažou se spolu s ní.` : "Prázdná sekce se odstraní.";
+  if(!await confirmDialog(`Smazat sekci „${section.name}“`, msg)) return;
+  page.sections = page.sections.filter(s => s.id !== sectionId);
+  save(); render(); toast("Sekce smazána");
+}
+
+async function renamePage(){
+  const page = activePage();
+  const idx = state.pages.indexOf(page);
+  const r = await openForm({ eyebrow:"Podstránka", title:"Upravit podstránku",
+    fields:[
+      { name:"name", label:"Název", value:page.name },
+      { name:"pos", label:"Pozice v liště", type:"select", value:String(idx),
+        options:state.pages.map((p,i)=>({ value:String(i), label:`${i+1}. — ${p.name}` })),
+        hint:"První podstránka je vždy ta hlavní — cíl pro nezařazené odkazy." }
+    ] });
+  if(!r || !r.name) return;
+  page.name = r.name;
+  moveInArray(state.pages, idx, Number(r.pos));
+  save(); render();
+}
+
+/** Přesune prvek v poli — společný základ pro řazení i přetahování. */
+function moveInArray(arr, from, to){
+  if(from === to || to < 0 || to >= arr.length) return;
+  arr.splice(to, 0, arr.splice(from, 1)[0]);
+}
+
+async function deletePage(){
+  const page = activePage();
+  if(page.id === homePage().id){ toast("Hlavní stránku nelze smazat"); return; }
+  const n = page.sections.reduce((a,s)=>a+s.links.length,0);
+  if(!await confirmDialog(`Smazat „${page.name}“`, `Zmizí ${page.sections.length} sekcí a ${n} odkazů.`)) return;
+  state.pages = state.pages.filter(p => p.id !== page.id);
+  activePageId = homePage().id;
+  save(); render(); toast("Podstránka smazána");
+}
+
+/* ==============================================================
+   ZÁLOHA
+   ============================================================== */
+async function exportData(){
+  await openForm({
+    eyebrow:"Záloha", title:"Exportovat data",
+    fields:[{ name:"json", label:"JSON — zkopíruj a ulož si", type:"textarea", value:JSON.stringify(state, null, 2) }],
+    submitLabel:"Hotovo"
+  });
+}
+async function importData(){
+  const r = await openForm({
+    eyebrow:"Záloha", title:"Importovat data",
+    fields:[{ name:"json", label:"Vlož dřívější JSON", type:"textarea", value:"",
+      hint:"Nahradí veškerý současný obsah." }],
+    submitLabel:"Nahradit obsah"
+  });
+  if(!r || !r.json) return;
+  try{
+    const parsed = JSON.parse(r.json);
+    if(!parsed.pages || !Array.isArray(parsed.pages)) throw new Error("chybí pages");
+    state = parsed;
+    activePageId = homePage().id;
+    save(); render(); toast("Data nahrána");
+  }catch(err){
+    toast("Nešlo přečíst — zkontroluj JSON");
+  }
+}
+
+/* ==============================================================
+   IMPORT ZÁLOŽEK Z PROHLÍŽEČE (formát Netscape bookmarks.html)
+   ============================================================== */
+/** Projde strom <DL>/<DT> a vrátí ploché položky s cestou složek. */
+function collectBookmarks(dl, path, out, seen){
+  for(const node of Array.from(dl.children)){
+    if(node.tagName === "DT"){
+      const a  = node.querySelector(":scope > A");
+      const h3 = node.querySelector(":scope > H3");
+      if(a){
+        const href = a.getAttribute("href") || "";
+        if(/^(https?|ftp|mailto):/i.test(href)){
+          out.push({ path:path.slice(), label:(a.textContent||"").trim(), url:href });
+        }
+      }
+      if(h3){
+        // vnořený seznam bývá uvnitř DT, u některých exportů až za ním
+        let sub = node.querySelector(":scope > DL");
+        if(!sub && node.nextElementSibling && node.nextElementSibling.tagName === "DL") sub = node.nextElementSibling;
+        if(sub && !seen.has(sub)){
+          seen.add(sub);
+          collectBookmarks(sub, path.concat((h3.textContent||"Bez názvu").trim()), out, seen);
+        }
+      }
+    }else if(node.tagName === "DL" && !seen.has(node)){
+      seen.add(node);
+      collectBookmarks(node, path, out, seen);
+    }
+  }
+}
+
+function parseBookmarks(html){
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const out = [], seen = new Set();
+  const roots = doc.querySelectorAll("body > dl, body > * > dl");
+  const start = roots.length ? roots : doc.querySelectorAll("dl");
+  Array.from(start).forEach(dl=>{
+    if(seen.has(dl)) return;
+    seen.add(dl);
+    collectBookmarks(dl, [], out, seen);
+  });
+  return out;
+}
+
+/* kořenové složky prohlížečů nenesou informaci — z cesty je vyhazuji */
+const ROOT_FOLDERS = new Set([
+  "lišta záložek","panel záložek","bookmarks bar","bookmarks toolbar",
+  "ostatní záložky","other bookmarks","nabídka záložek","bookmarks menu",
+  "záložky","bookmarks","mobilní záložky","mobile bookmarks"
+]);
+const trimRoot = path =>
+  path.length && ROOT_FOLDERS.has(path[0].toLowerCase()) ? path.slice(1) : path;
+
+function ensurePage(name){
+  let p = state.pages.find(x => x.name.toLowerCase() === name.toLowerCase());
+  if(!p){ p = { id:uid(), name, sections:[] }; state.pages.push(p); }
+  return p;
+}
+function ensureSection(page, name){
+  let s = page.sections.find(x => x.name.toLowerCase() === name.toLowerCase());
+  if(!s){ s = { id:uid(), name, links:[] }; page.sections.push(s); }
+  return s;
+}
+
+async function importBookmarks(){
+  const r = await openForm({
+    eyebrow:"Import", title:"Záložky z prohlížeče",
+    fields:[
+      { name:"html", label:"Soubor bookmarks.html", type:"file", accept:".html,.htm,text/html",
+        hint:"Chrome: Správce záložek → ⋮ → Exportovat záložky. Firefox: Knihovna → Import a zálohy → Exportovat do HTML." },
+      { name:"mode", label:"Co udělat se složkami", type:"select", value:"pages",
+        options:[
+          { value:"pages",    label:"Složky 1. úrovně → podstránky" },
+          { value:"sections", label:"Všechno na tuto podstránku, složky → sekce" }
+        ]},
+      { name:"paste", label:"Nebo vlož obsah souboru ručně", type:"textarea", value:"",
+        hint:"Použij, když výběr souboru v tomto prostředí nefunguje." }
+    ],
+    submitLabel:"Importovat"
+  });
+  if(!r) return;
+
+  const html = r.html || r.paste;
+  if(!html){ toast("Nevybral jsi soubor"); return; }
+
+  let items = [];
+  try{ items = parseBookmarks(html); }catch(err){ toast("Soubor se nepodařilo přečíst"); return; }
+  if(!items.length){ toast("Žádné záložky jsem v souboru nenašel"); return; }
+
+  const target = activePage();
+  let added = 0;
+  items.forEach(it=>{
+    const path = trimRoot(it.path);
+    let page, sectionName;
+    if(r.mode === "pages"){
+      page = path.length ? ensurePage(path[0]) : target;
+      sectionName = path.slice(1).join(" / ") || DEFAULT_SECTION;
+    }else{
+      page = target;
+      sectionName = path.join(" / ") || DEFAULT_SECTION;
+    }
+    const url = normalizeUrl(it.url);
+    const section = ensureSection(page, sectionName);
+    if(section.links.some(l => l.url === url)) return;   // duplicity přeskakuji
+    section.links.push({ id:uid(), label:it.label || labelFromUrl(url), url });
+    added++;
+  });
+
+  save(); render();
+  toast(`Naimportováno ${added} odkazů z ${items.length} záložek`);
+}
+
+/* ==============================================================
+   RYCHLÉ VLOŽENÍ + BOOKMARKLET
+   ============================================================== */
+const BOOKMARKLET =
+  "javascript:(function(){var s=document.title+' | '+location.href;" +
+  "if(navigator.clipboard&&navigator.clipboard.writeText){" +
+  "navigator.clipboard.writeText(s).then(function(){},function(){prompt('Zkopíruj:',s)})}" +
+  "else{prompt('Zkopíruj:',s)}})();";
+
+async function showBookmarklet(){
+  await openForm({
+    eyebrow:"Bookmarklet", title:"Přidat aktuální stránku",
+    fields:[{ name:"code", label:"Kód tlačítka", type:"textarea", value:BOOKMARKLET,
+      hint:"Vytvoř v prohlížeči novou záložku, jako adresu vlož tento kód a pojmenuj ji „Do rozcestníku“. Na libovolné stránce ji klikni — zkopíruje název a adresu. Pak se sem vrať a dej ⋯ → Rychlé vložení." }],
+    submitLabel:"Hotovo"
+  });
+}
+
+/** Přečte řádky ve tvaru „Název | URL“ nebo holé adresy. */
+function parseQuickLines(text){
+  return String(text||"").split(/\r?\n/).map(line=>{
+    const raw = line.trim();
+    if(!raw) return null;
+    const m = raw.match(/^(.*?)\s*[|—⟶>]\s*(\S+)$/);
+    if(m && /^(https?:\/\/|www\.|[\w-]+\.[a-z]{2,})/i.test(m[2])){
+      return { label:m[1].trim(), url:normalizeUrl(m[2]) };
+    }
+    const urlOnly = raw.match(/(https?:\/\/\S+)/i);
+    if(urlOnly) return { label:"", url:normalizeUrl(urlOnly[1]) };
+    if(/^[\w-]+\.[a-z]{2,}\S*$/i.test(raw)) return { label:"", url:normalizeUrl(raw) };
+    return null;
+  }).filter(Boolean);
+}
+
+async function quickPaste(){
+  let clip = "";
+  try{ clip = await navigator.clipboard.readText(); }catch(err){ clip = ""; }
+
+  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${DEFAULT_SECTION}) —` }];
+  state.pages.forEach(p => p.sections.forEach(s =>
+    sectionOptions.push({ value:`${p.id}:${s.id}`, label:`${p.name} › ${s.name}` })));
+
+  const r = await openForm({
+    eyebrow:"Rychlé vložení", title:"Odkazy ze schránky",
+    fields:[
+      { name:"text", label:"Řádky „Název | adresa“", type:"textarea", value:clip,
+        hint: clip ? "Načteno ze schránky — můžeš upravit. Každý řádek = jeden odkaz."
+                   : "Schránku prohlížeč nepustil, vlož obsah ručně (Ctrl+V). Každý řádek = jeden odkaz." },
+      { name:"page", label:"Podstránka", type:"select", value:activePage().id,
+        options:state.pages.map(p=>({ value:p.id, label:p.name })) },
+      { name:"section", label:"Sekce", type:"select", value:"", options:sectionOptions }
+    ],
+    submitLabel:"Vložit"
+  });
+  if(!r) return;
+
+  const items = parseQuickLines(r.text);
+  if(!items.length){ toast("Nenašel jsem žádnou adresu"); return; }
+
+  let page = pageById(r.page) || homePage(), section = null;
+  if(r.section){
+    const [pSel, sSel] = r.section.split(":");
+    const p2 = pageById(pSel);
+    const s2 = p2 && p2.sections.find(s => s.id === sSel);
+    if(s2){ page = p2; section = s2; }
+  }
+  if(!section) section = defaultSection(page);
+
+  items.forEach(it => section.links.push({ id:uid(), label:it.label || labelFromUrl(it.url), url:it.url }));
+  activePageId = page.id;
+  save(); render();
+  toast(`Vloženo ${items.length} do „${section.name}“`);
+}
+
+/* ==============================================================
+   VYKRESLENÍ
+   ============================================================== */
+function faviconHtml(url, label){
+  const h = hostOf(url);
+  const initial = esc((label||h||"?").trim().charAt(0) || "?");
+  if(!h) return `<span class="fav">${initial}</span>`;
+  return `<span class="fav">${initial}</span>
+    <img class="fav" alt="" src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(h)}"
+         onload="this.previousElementSibling.remove()" onerror="this.remove()">`;
+}
+
+function linkHtml(pageId, sectionId, link){
+  const h = hostOf(link.url);
+  return `<li class="link" draggable="true" data-p="${pageId}" data-s="${sectionId}" data-l="${link.id}">
+    <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer" draggable="false">
+      ${faviconHtml(link.url, link.label)}
+      <span class="label">${esc(link.label)}</span>
+      ${h?`<span class="host">${esc(h)}</span>`:""}
+    </a>
+    <div class="row-actions">
+      <button class="mini" title="Upravit" data-act="edit-link" data-p="${pageId}" data-s="${sectionId}" data-l="${link.id}">✎</button>
+      <button class="mini del" title="Smazat" data-act="del-link" data-p="${pageId}" data-s="${sectionId}" data-l="${link.id}">✕</button>
+    </div>
+  </li>`;
+}
+
+function sectionHtml(page, section){
+  const isOpen = expanded.has(section.id);
+  const total = section.links.length;
+  const visible = isOpen ? section.links : section.links.slice(0, PREVIEW);
+  const rest = total - visible.length;
+
+  return `<article class="section${section.name===DEFAULT_SECTION?" is-default":""}" data-p="${page.id}" data-s="${section.id}">
+    <div class="section-head" draggable="true" data-drag="section" data-p="${page.id}" data-s="${section.id}">
+      <span class="handle" title="Přetáhni pro změnu pořadí">⠿</span>
+      <h2 title="${esc(section.name)}">${esc(section.name)}</h2>
+      <span class="count">${total}</span>
+      <button class="mini" title="Přidat odkaz do sekce" data-act="add-here" data-p="${page.id}" data-s="${section.id}">+</button>
+      <button class="mini" title="Přejmenovat" data-act="ren-sec" data-p="${page.id}" data-s="${section.id}">✎</button>
+      <button class="mini del" title="Smazat sekci" data-act="del-sec" data-p="${page.id}" data-s="${section.id}">✕</button>
+    </div>
+    <ul class="links">
+      ${total ? visible.map(l => linkHtml(page.id, section.id, l)).join("")
+              : `<li class="empty-slot">Zatím prázdné. Přidej první odkaz tlačítkem +.</li>`}
+    </ul>
+    ${(rest > 0 || isOpen) ? `<div class="section-foot">
+      <button class="expand" data-act="toggle" data-s="${section.id}">
+        ${isOpen ? "▲ Sbalit" : `▼ Rozbalit (+${rest})`}
+      </button></div>` : ""}
+  </article>`;
+}
+
+function renderPages(){
+  const nav = document.getElementById("pages");
+  nav.innerHTML = state.pages.map(p=>{
+    const n = p.sections.reduce((a,s)=>a+s.links.length,0);
+    return `<button class="tab" draggable="true" data-drag="page" data-act="go" data-p="${p.id}" aria-current="${p.id===activePage().id}">
+      ${esc(p.name)}<span class="n">${n}</span></button>`;
+  }).join("");
+}
+
+function renderBoard(){
+  const page = activePage();
+  const head = document.getElementById("pageHead");
+  const total = page.sections.reduce((a,s)=>a+s.links.length,0);
+  head.innerHTML = `<h1>${esc(page.name)}</h1>
+    <span class="eyebrow">${page.sections.length} sekcí · ${total} odkazů</span>`;
+
+  const view = document.getElementById("view");
+  if(!page.sections.length){
+    view.innerHTML = `<div class="empty"><h2 style="margin:0;font-size:17px">Zatím žádná sekce</h2>
+      <p>Sekce je sloupec tlačítek. Založ první a začni plnit odkazy.</p>
+      <button class="btn primary" data-act="add-section"><span class="plus">+</span> Přidat sekci</button></div>`;
+    return;
+  }
+  view.innerHTML = `<div class="board">${page.sections.map(s => sectionHtml(page, s)).join("")}</div>`;
+}
+
+function renderResults(){
+  const q = query.toLowerCase();
+  const hits = [];
+  state.pages.forEach(p => p.sections.forEach(s => s.links.forEach(l=>{
+    const hay = (l.label + " " + l.url).toLowerCase();
+    if(hay.includes(q)) hits.push({ p, s, l });
+  })));
+
+  const head = document.getElementById("pageHead");
+  head.innerHTML = `<h1>Hledání</h1><span class="eyebrow">${hits.length} nalezeno · Enter otevře první</span>`;
+
+  const view = document.getElementById("view");
+  if(!hits.length){
+    view.innerHTML = `<div class="empty"><h2 style="margin:0;font-size:17px">Nic k „${esc(query)}“</h2>
+      <p>Zkus kratší výraz, nebo z toho rovnou udělej nový odkaz.</p>
+      <button class="btn primary" data-act="add-link"><span class="plus">+</span> Přidat odkaz</button></div>`;
+    return;
+  }
+  const hi = t => esc(t).replace(new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"), "<mark>$1</mark>");
+  view.innerHTML = `<div class="results">${hits.map(({p,s,l},i)=>`
+    <a class="result${i===0?" hit":""}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">
+      ${faviconHtml(l.url, l.label)}
+      <span class="label">${hi(l.label)}</span>
+      <span class="where">${esc(p.name)} › ${esc(s.name)}</span>
+    </a>`).join("")}</div>`;
+}
+
+function render(){
+  renderPages();
+  if(query.trim()) renderResults(); else renderBoard();
+}
+
+/* ==============================================================
+   PŘETAHOVÁNÍ (odkazy, sekce, podstránky)
+   ============================================================== */
+let drag = null;   // {kind:"link"|"section"|"page", ...}
+
+function clearDropMarks(){
+  document.querySelectorAll(".drop-before,.drop-after,.drop-into,.drop-target")
+    .forEach(el => el.classList.remove("drop-before","drop-after","drop-into","drop-target"));
+}
+
+document.addEventListener("dragstart", e=>{
+  const head = e.target.closest?.('[data-drag="section"]');
+  const tab  = e.target.closest?.('[data-drag="page"]');
+  const link = e.target.closest?.(".link");
+
+  if(head){
+    drag = { kind:"section", pageId:head.dataset.p, sectionId:head.dataset.s };
+    head.closest(".section").classList.add("dragging");
+  }else if(tab){
+    drag = { kind:"page", pageId:tab.dataset.p };
+    tab.classList.add("dragging");
+  }else if(link){
+    drag = { kind:"link", pageId:link.dataset.p, sectionId:link.dataset.s, linkId:link.dataset.l };
+    link.classList.add("dragging");
+    const a = link.querySelector("a");
+    if(a) e.dataTransfer.setData("text/plain", a.href);   // aby šlo pustit i mimo aplikaci
+  }else return;
+
+  e.dataTransfer.effectAllowed = "move";
+});
+
+document.addEventListener("dragend", ()=>{
+  drag = null;
+  document.querySelectorAll(".dragging").forEach(el => el.classList.remove("dragging"));
+  clearDropMarks();
+});
+
+document.addEventListener("dragover", e=>{
+  if(!drag) return;
+  const t = e.target;
+  clearDropMarks();
+
+  if(drag.kind === "link"){
+    const tab = t.closest?.(".tab");
+    if(tab){ e.preventDefault(); tab.classList.add("drop-into"); return; }
+    const list = t.closest?.(".links");
+    if(list){
+      e.preventDefault();
+      list.classList.add("drop-target");
+      const over = t.closest(".link");
+      if(over && !over.classList.contains("dragging")){
+        const r = over.getBoundingClientRect();
+        over.classList.add(e.clientY < r.top + r.height/2 ? "drop-before" : "drop-after");
+      }
+      return;
+    }
+  }
+
+  if(drag.kind === "section"){
+    const sec = t.closest?.(".section");
+    if(sec && sec.dataset.p === drag.pageId && sec.dataset.s !== drag.sectionId){
+      e.preventDefault();
+      const r = sec.getBoundingClientRect();
+      sec.classList.add(e.clientX < r.left + r.width/2 ? "drop-before" : "drop-after");
+    }
+    return;
+  }
+
+  if(drag.kind === "page"){
+    const tab = t.closest?.(".tab");
+    if(tab && tab.dataset.p !== drag.pageId){
+      e.preventDefault();
+      const r = tab.getBoundingClientRect();
+      tab.classList.add(e.clientX < r.left + r.width/2 ? "drop-before" : "drop-after");
+    }
+  }
+});
+
+document.addEventListener("drop", e=>{
+  if(!drag) return;
+  const t = e.target;
+
+  if(drag.kind === "link"){
+    const tab = t.closest?.(".tab");
+    if(tab){
+      e.preventDefault();
+      const to = pageById(tab.dataset.p);
+      dropLink(to, defaultSection(to), null);
+      return;
+    }
+    const list = t.closest?.(".links");
+    if(list){
+      e.preventDefault();
+      const sec = list.closest(".section");
+      const page = pageById(sec.dataset.p);
+      const section = page.sections.find(s => s.id === sec.dataset.s);
+      const over = t.closest(".link");
+      let index = section.links.length;
+      if(over){
+        const r = over.getBoundingClientRect();
+        const at = section.links.findIndex(l => l.id === over.dataset.l);
+        index = at + (e.clientY < r.top + r.height/2 ? 0 : 1);
+      }
+      dropLink(page, section, index);
+    }
+    return;
+  }
+
+  if(drag.kind === "section"){
+    const sec = t.closest?.(".section");
+    if(!sec || sec.dataset.p !== drag.pageId) return;
+    e.preventDefault();
+    const page = pageById(drag.pageId);
+    const from = page.sections.findIndex(s => s.id === drag.sectionId);
+    let to = page.sections.findIndex(s => s.id === sec.dataset.s);
+    const r = sec.getBoundingClientRect();
+    if(e.clientX >= r.left + r.width/2) to += 1;
+    if(from < to) to -= 1;
+    moveInArray(page.sections, from, to);
+    save(); render();
+    return;
+  }
+
+  if(drag.kind === "page"){
+    const tab = t.closest?.(".tab");
+    if(!tab) return;
+    e.preventDefault();
+    const from = state.pages.findIndex(p => p.id === drag.pageId);
+    let to = state.pages.findIndex(p => p.id === tab.dataset.p);
+    const r = tab.getBoundingClientRect();
+    if(e.clientX >= r.left + r.width/2) to += 1;
+    if(from < to) to -= 1;
+    moveInArray(state.pages, from, to);
+    save(); render();
+  }
+});
+
+/** Přesune právě tažený odkaz do cílové sekce na dané místo. */
+function dropLink(toPage, toSection, index){
+  const fromPage = pageById(drag.pageId);
+  const fromSection = fromPage.sections.find(s => s.id === drag.sectionId);
+  const at = fromSection.links.findIndex(l => l.id === drag.linkId);
+  if(at < 0) return;
+  const [link] = fromSection.links.splice(at, 1);
+
+  let pos = index === null ? toSection.links.length : index;
+  if(fromSection === toSection && at < pos) pos -= 1;       // po vyjmutí se index posouvá
+  pos = Math.max(0, Math.min(pos, toSection.links.length));
+  toSection.links.splice(pos, 0, link);
+
+  save(); render();
+  if(toPage.id !== fromPage.id) toast(`Přesunuto na „${toPage.name} › ${toSection.name}“`);
+}
+
+/* ==============================================================
+   UDÁLOSTI
+   ============================================================== */
+document.addEventListener("click", e=>{
+  const btn = e.target.closest("[data-act]");
+  if(!btn) return;
+  const { act, p, s, l } = btn.dataset;
+
+  if(act === "go"){ activePageId = p; query=""; document.getElementById("q").value=""; render(); }
+  if(act === "toggle"){ expanded.has(s) ? expanded.delete(s) : expanded.add(s); render(); }
+  if(act === "add-here"){ actionAddLink(p, s); }
+  if(act === "ren-sec"){ renameSection(p, s); }
+  if(act === "del-sec"){ deleteSection(p, s); }
+  if(act === "edit-link"){ editLink(p, s, l); }
+  if(act === "del-link"){ deleteLink(p, s, l); }
+  if(act === "add-section"){ actionAddSection(); }
+  if(act === "add-link"){ actionAddLink(); }
+});
+
+document.getElementById("addLink").onclick    = ()=>actionAddLink();
+document.getElementById("addSection").onclick = ()=>actionAddSection();
+document.getElementById("addPage").onclick    = ()=>actionAddPage();
+
+document.getElementById("more").onclick = async ()=>{
+  const r = await openForm({
+    eyebrow:"Další akce", title:"Co chceš udělat?",
+    fields:[{ name:"what", label:"Akce", type:"select", value:"rename",
+      options:[
+        { value:"paste",     label:"Rychlé vložení ze schránky" },
+        { value:"bookmarks", label:"Importovat záložky prohlížeče (HTML)" },
+        { value:"marklet",   label:"Bookmarklet „Přidat aktuální stránku“" },
+        { value:"rename",    label:"Upravit tuto podstránku (název, pořadí)" },
+        { value:"delete",    label:"Smazat tuto podstránku" },
+        { value:"file",      label:"Změnit datový soubor" },
+        { value:"detach",    label:"Odpojit datový soubor" },
+        { value:"export",    label:"Exportovat data (JSON)" },
+        { value:"import",    label:"Importovat data (JSON)" }
+      ]}],
+    submitLabel:"Provést"
+  });
+  if(!r) return;
+  ({
+    paste:quickPaste, bookmarks:importBookmarks, marklet:showBookmarklet,
+    rename:renamePage, delete:deletePage, file:connectDialog, detach:detachFile,
+    export:exportData, import:importData
+  })[r.what]();
+};
+
+document.getElementById("fileChip").onclick = connectDialog;
+
+const qEl = document.getElementById("q");
+qEl.addEventListener("input", ()=>{ query = qEl.value; render(); });
+qEl.addEventListener("keydown", e=>{
+  if(e.key === "Enter"){
+    const first = document.querySelector(".result");
+    if(first) window.open(first.href, "_blank", "noopener");
+  }
+  if(e.key === "Escape"){ qEl.value=""; query=""; render(); qEl.blur(); }
+});
+
+document.addEventListener("keydown", e=>{
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="k"){ e.preventDefault(); qEl.focus(); qEl.select(); }
+  if(e.key === "/" && !typing){ e.preventDefault(); qEl.focus(); }
+  if(e.key.toLowerCase() === "n" && !typing && !e.ctrlKey && !e.metaKey){ e.preventDefault(); actionAddLink(); }
+});
+
+/* ==============================================================
+   START
+   ============================================================== */
+(async function init(){
+  activePageId = homePage().id;
+  render();                 // hned něco ukaž, ať okno není prázdné
+  await initStorage();      // pak dolož obsah ze souboru
+  activePageId = pageById(activePageId) ? activePageId : homePage().id;
+  render();
+})();
+</script>
+</body>
+</html>
