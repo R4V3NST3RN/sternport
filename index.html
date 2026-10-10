@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rozcestník</title>
+<title>SternPort</title>
 <style>
 /* ============================================================
    TOKENY — tmavě modrá "řídicí místnost", jeden studený akcent
@@ -295,7 +295,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 <body>
 
 <header class="topbar">
-  <div class="brand"><span class="dot"></span><b>Rozcestník</b></div>
+  <div class="brand"><span class="dot"></span><b>SternPort</b></div>
 
   <div class="search">
     <span class="icon">⌕</span>
@@ -333,7 +333,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent)}
    (FileSystemFileHandle) přežívá restart v IndexedDB.
    ============================================================== */
 const FS_OK = typeof window.showSaveFilePicker === "function";
-const FILE_TYPES = [{ description:"Rozcestník (JSON)", accept:{ "application/json":[".json"] } }];
+const FILE_TYPES = [{ description:"SternPort (JSON)", accept:{ "application/json":[".json"] } }];
 
 let handle = null;         // odkaz na datový soubor
 let lastMod = 0;           // čas poslední známé verze na disku
@@ -341,7 +341,7 @@ let writing = false;       // právě probíhá zápis
 let pending = false;       // během zápisu přišla další změna
 
 /* --- drobné IndexedDB úložiště jen pro handle --- */
-const IDB_NAME = "rozcestnik", IDB_STORE = "handles", IDB_KEY = "dataFile";
+const IDB_NAME = "sternport", IDB_STORE = "handles", IDB_KEY = "dataFile";
 function idb(){
   return new Promise((res, rej)=>{
     const r = indexedDB.open(IDB_NAME, 1);
@@ -408,7 +408,7 @@ async function flush(){
 async function pickFile(create){
   try{
     const h = create
-      ? await window.showSaveFilePicker({ suggestedName:"rozcestnik.json", types:FILE_TYPES })
+      ? await window.showSaveFilePicker({ suggestedName:"sternport.json", types:FILE_TYPES })
       : (await window.showOpenFilePicker({ types:FILE_TYPES, multiple:false }))[0];
     handle = h;
     await handleStore(h);
@@ -434,15 +434,15 @@ async function detachFile(){
   await handleForget();
   handle = null;
   setChip("Nepřipojeno", true);
-  bannerConnect("Rozcestník není připojen k souboru. Změny se nikam neukládají.");
+  bannerConnect("SternPort není připojen k souboru. Změny se nikam neukládají.");
 }
 
 /* --- dialog pro výběr souboru --- */
 function connectDialog(){
   dlg.innerHTML = `
-    <div class="dlg-head"><div class="eyebrow">Datový soubor</div><h3>Kam ukládat rozcestník?</h3></div>
+    <div class="dlg-head"><div class="eyebrow">Datový soubor</div><h3>Kam ukládat data?</h3></div>
     <form class="dlg" method="dialog">
-      <p class="hint" style="margin:0">Vyber si ve své složce soubor <b>rozcestnik.json</b>. Aplikace do něj zapisuje přímo při každé změně. Když v souboru už obsah je, přepíše to, co máš teď na obrazovce.</p>
+      <p class="hint" style="margin:0">Vyber si ve své složce soubor <b>sternport.json</b>. Aplikace do něj zapisuje přímo při každé změně. Když v souboru už obsah je, přepíše to, co máš teď na obrazovce.</p>
       <div class="dlg-foot" style="justify-content:space-between">
         <button type="button" class="btn ghost" data-cancel>Zrušit</button>
         <span style="display:flex;gap:8px">
@@ -477,7 +477,7 @@ function setChip(text, warn){
 /* --- start úložiště --- */
 async function initStorage(){
   if(location.protocol === "file:"){
-    banner("Otevřeno přes <b>file://</b> — v tomto režimu prohlížeč zápis do souboru nepovolí. Spusť ve složce <code>python3 -m http.server 8080</code> a otevři <code>http://localhost:8080/rozcestnik-local.html</code>.");
+    banner("Otevřeno přes <b>file://</b> — v tomto režimu prohlížeč zápis do souboru nepovolí. Spusť ve složce <code>python3 -m http.server 8080</code> a otevři <code>http://localhost:8080/</code>.");
     setChip("Nepřipojeno", true);
     return;
   }
@@ -1021,7 +1021,7 @@ async function showBookmarklet(){
   await openForm({
     eyebrow:"Bookmarklet", title:"Přidat aktuální stránku",
     fields:[{ name:"code", label:"Kód tlačítka", type:"textarea", value:BOOKMARKLET,
-      hint:"Vytvoř v prohlížeči novou záložku, jako adresu vlož tento kód a pojmenuj ji „Do rozcestníku“. Na libovolné stránce ji klikni — zkopíruje název a adresu. Pak se sem vrať a dej ⋯ → Rychlé vložení." }],
+      hint:"Vytvoř v prohlížeči novou záložku, jako adresu vlož tento kód a pojmenuj ji „Do SternPortu“. Na libovolné stránce ji klikni — zkopíruje název a adresu. Pak se sem vrať a dej ⋯ → Rychlé vložení." }],
     submitLabel:"Hotovo"
   });
 }
