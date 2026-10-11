@@ -982,6 +982,12 @@ function format(template, params){
   return String(template).replace(/\{(\w+)\}/g, (m, k) =>
     params && params[k] !== undefined && params[k] !== null ? String(params[k]) : m);
 }
+
+/** Název souboru zálohy podle místního data: sternport-RRRR-MM-DD.json */
+function exportFileName(date){
+  const p = n => String(n).padStart(2, "0");
+  return `sternport-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.json`;
+}
 /* === END PURE === */
 
 /* === I18N === */
@@ -1122,7 +1128,10 @@ const I18N = {
     "dialog.export.title": "Export data",
     "dialog.export.field": "JSON — copy it and keep it safe",
     "dialog.import.title": "Import data",
-    "dialog.import.field": "Paste previously exported JSON",
+    "dialog.export.download": "Download",
+    "dialog.import.file": "Choose an exported JSON file",
+    "dialog.import.fileHint": "A chosen file is used instead of the pasted text.",
+    "dialog.import.field": "Or paste previously exported JSON",
     "dialog.import.hint": "Replaces all current content.",
     "dialog.import.submit": "Replace content",
     "toast.jsonUnreadable": "Couldn't read it — check the JSON",
@@ -1351,7 +1360,10 @@ const I18N = {
     "dialog.export.title": "Exportovat data",
     "dialog.export.field": "JSON — zkopíruj a ulož si",
     "dialog.import.title": "Importovat data",
-    "dialog.import.field": "Vlož dřívější JSON",
+    "dialog.export.download": "Stáhnout",
+    "dialog.import.file": "Vyber exportovaný soubor JSON",
+    "dialog.import.fileHint": "Vybraný soubor má přednost před vloženým textem.",
+    "dialog.import.field": "Nebo vlož dřívější JSON",
     "dialog.import.hint": "Nahradí veškerý současný obsah.",
     "dialog.import.submit": "Nahradit obsah",
     "toast.jsonUnreadable": "Nešlo přečíst — zkontroluj JSON",
@@ -1576,9 +1588,10 @@ const dlg = document.getElementById("dlg");
 /**
  * fields: [{name, label, type:"text|url|select|textarea", value, options:[{value,label}], hint, required}]
  * validate(out) → text chyby, nebo null; s chybou dialog zůstane otevřený.
+ * actions: [{label, onClick}] — další tlačítka (type=button) v patičce; neodesílají formulář.
  * Vrací Promise s objektem hodnot, nebo null při zrušení.
  */
-function openForm({ eyebrow, title, fields, submitLabel=t("common.save"), danger=false, validate=null }){
+function openForm({ eyebrow, title, fields, submitLabel=t("common.save"), danger=false, validate=null, actions=[] }){
   return new Promise(resolve=>{
     const body = fields.map(f=>{
       if(f.type === "select"){
@@ -1606,11 +1619,13 @@ function openForm({ eyebrow, title, fields, submitLabel=t("common.save"), danger
         <p class="hint" data-error hidden style="margin:0;color:var(--danger)"></p>
         <div class="dlg-foot">
           <button type="button" class="btn ghost" data-cancel>${esc(t("common.cancel"))}</button>
+          ${actions.map((a,i)=>`<button type="button" class="btn" data-action="${i}">${esc(a.label)}</button>`).join("")}
           <button type="submit" class="btn primary">${esc(submitLabel)}</button>
         </div>
       </form>`;
 
     const form = dlg.querySelector("form");
+    actions.forEach((a,i)=>{ form.querySelector(`[data-action="${i}"]`).onclick = a.onClick; });
     if(danger) dlg.querySelector('button[type=submit]').style.borderColor = "var(--danger)";
 
     // Promise řeší až událost "close" — jinak by opožděné "close" předchozího
@@ -1875,25 +1890,42 @@ async function deletePage(){
 /* ==============================================================
    ZÁLOHA
    ============================================================== */
+function downloadText(text, filename){
+  const url = URL.createObjectURL(new Blob([text], { type:"application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 async function exportData(){
+  const json = JSON.stringify(state, null, 2);
   await openForm({
     eyebrow:t("dialog.backup.eyebrow"), title:t("dialog.export.title"),
-    fields:[{ name:"json", label:t("dialog.export.field"), type:"textarea", value:JSON.stringify(state, null, 2) }],
-    submitLabel:t("common.done")
+    fields:[{ name:"json", label:t("dialog.export.field"), type:"textarea", value:json }],
+    submitLabel:t("common.done"),
+    actions:[{ label:t("dialog.export.download"), onClick:()=> downloadText(json, exportFileName(new Date())) }]
   });
 }
 async function importData(){
   if(!guardEdit()) return;
   const r = await openForm({
     eyebrow:t("dialog.backup.eyebrow"), title:t("dialog.import.title"),
-    fields:[{ name:"json", label:t("dialog.import.field"), type:"textarea", value:"",
-      hint:t("dialog.import.hint") }],
+    fields:[
+      { name:"file", label:t("dialog.import.file"), type:"file", accept:".json,application/json",
+        hint:t("dialog.import.fileHint") },
+      { name:"json", label:t("dialog.import.field"), type:"textarea", value:"",
+        hint:t("dialog.import.hint") }
+    ],
     submitLabel:t("dialog.import.submit")
   });
-  if(!r || !r.json || !guardEdit()) return;
+  const text = r && (r.file || r.json);   // vybraný soubor má přednost před vloženým textem
+  if(!text || !guardEdit()) return;
   let parsed;
   try{
-    parsed = JSON.parse(r.json);
+    parsed = JSON.parse(text);
   }catch(err){
     toast(t("toast.jsonUnreadable"), { error:true });
     return;

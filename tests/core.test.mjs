@@ -9,9 +9,9 @@ for(const bad of ["document", "window", "state", "localStorage", "handle"]){
   if(new RegExp(`\\b${bad}\\b`).test(block)) console.warn(`VAROVÁNÍ: blok PURE obsahuje '${bad}'`);
 }
 const { isAllowedUrl, normalizeUrl, normalizeData, safeHref, normalizeSettings, DEFAULT_SETTINGS,
-        resolveLang, pluralCategory, format } =
+        resolveLang, pluralCategory, format, exportFileName } =
   loadPure(["isAllowedUrl", "normalizeUrl", "normalizeData", "safeHref", "normalizeSettings", "DEFAULT_SETTINGS",
-            "resolveLang", "pluralCategory", "format"]);
+            "resolveLang", "pluralCategory", "format", "exportFileName"]);
 
 const show = v => typeof v === "string" ? JSON.stringify(v) : (v === undefined ? "undefined" : JSON.stringify(v));
 /** Jedna kontrola = jeden test; got slouží jen k výpisu při chybě. */
@@ -161,3 +161,8 @@ for(const [name, tpl, params, exp] of [
   const got = format(tpl, params);
   row("format", name, got, got === exp);
 }
+
+// ── exportFileName (místní datum, nuly na začátku)
+for(const [d, exp] of [[new Date(2026, 9, 5), "sternport-2026-10-05.json"],
+    [new Date(2026, 0, 31, 23, 59), "sternport-2026-01-31.json"]])
+  row("exportFileName", d.toString(), exportFileName(d), exportFileName(d) === exp);

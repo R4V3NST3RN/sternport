@@ -89,6 +89,7 @@ Check in a locked state (Awaiting permission, Read only, Read failed with Try ag
 - [ ] ⋯ → Import browser bookmarks (HTML): choose a bookmarks file, rename it on disk, then click Import. The error "The file could not be read — choose it again" shows inside the form. Clicking Import again shows the same error (the button is not stuck).
 - [ ] With any dialog open, Tab to a button and press **N**: nothing happens. Outside dialogs, **N** and **/** work when no text field has focus (typing `n` or `/` in the search field just types), and **Ctrl+K** works anywhere.
 - [ ] ⋯ → Edit this page (name, order): the form opens after the menu (chained dialog). Cancel changes nothing.
+- [ ] ⋯ → Export data (JSON) → Download → the downloaded file is identical to the data file (`diff`) → ⋯ → Import data (JSON) with that file → the data is unchanged.
 
 ## 9. Search
 
@@ -105,7 +106,7 @@ Check in a locked state (Awaiting permission, Read only, Read failed with Try ag
 
 ## 11. Other browsers
 
-- [ ] Firefox: a banner says the browser can't write to a file, label **Memory only**. Editing works in memory; ⋯ → Export data (JSON) works.
+- [ ] Firefox: a banner says the browser can't write to a file, label **Memory only**. Editing works in memory; ⋯ → Export data (JSON) → Download saves `sternport-YYYY-MM-DD.json`; after F5, ⋯ → Import data (JSON) with that file brings the data back.
 
 ## 12. Real bookmarks (before a release)
 

@@ -10,7 +10,7 @@ Osobní rozcestník odkazů – náhrada záložek prohlížeče v jediném HTML
 - **Hledání** v popiscích i adresách (Ctrl+K nebo `/`, Enter otevře první výsledek).
 - **Přetahování** sekcí, podstránek a odkazů myší. Odkaz jde přetáhnout i ven z aplikace, třeba do lišty karet.
 - **Import záložek** z Chromu nebo Firefoxu (export do HTML) a **rychlé vložení** (Quick paste) adres ze schránky.
-- **Export a import** všech dat jako JSON (záloha).
+- **Export a import** všech dat jako soubor JSON (záloha).
 - **Angličtina a čeština** (výchozí je angličtina, čeština se zapíná v Settings (Nastavení)).
 - **Site icons** (Ikony webů), volitelně (ve výchozím stavu vypnuté, viz Soukromí).
 
@@ -139,7 +139,7 @@ Záložky nejdřív exportujte – Chrome: Správce záložek → ⋮ → Export
 
 ## Omezení
 
-- **Firefox a Safari** nemají File System Access API: data žijí jen v okně, uložte je přes ⋯ → Export data (JSON) (Exportovat data (JSON)).
+- **Firefox a Safari** nemají File System Access API: data žijí jen v okně, ⋯ → Export data (JSON) (Exportovat data (JSON)) → Download (Stáhnout) uloží soubor a ⋯ → Import data (JSON) (Importovat data (JSON)) ho načte zpět.
 - **Dvě okna se stejným souborem** se nekoordinují. Používejte jedno okno.
 - **Změna souboru zvenčí při otevřeném formuláři:** změna zvenčí má přednost a úprava z formuláře se ztratí.
 - **Chybí Zpět (Undo).** Zálohujte exportem, nebo mějte soubor v gitu.

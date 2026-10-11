@@ -10,7 +10,7 @@ A personal link hub – a replacement for browser bookmarks in a single HTML fil
 - **Search** across labels and addresses (Ctrl+K or `/`; Enter opens the first result).
 - **Drag and drop** sections, pages and links with the mouse. A link can also be dragged out of the app, e.g. onto the tab bar.
 - **Import bookmarks** from Chrome or Firefox (HTML export) and **quick paste** addresses from the clipboard.
-- **Export and import** all data as JSON (backup).
+- **Export and import** all data as a JSON file (backup).
 - **English and Czech** UI (English by default; switch in Settings).
 - **Site icons**, optional (off by default, see Privacy).
 
@@ -139,7 +139,7 @@ Export them first – Chrome: Bookmark manager → ⋮ → Export bookmarks; Fir
 
 ## Limitations
 
-- **Firefox and Safari** lack the File System Access API: data lives only in the window; keep it with ⋯ → Export data (JSON).
+- **Firefox and Safari** lack the File System Access API: data lives only in the window; ⋯ → Export data (JSON) → Download saves a file, and ⋯ → Import data (JSON) loads it back.
 - **Two windows with the same file** aren't coordinated. Use one window at a time.
 - **An outside change while a form is open:** the outside change wins and the edit in the form is lost.
 - **No undo.** Back up by exporting, or keep the file in git.
