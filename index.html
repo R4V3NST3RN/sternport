@@ -344,26 +344,68 @@ let lastMod = 0;           // čas poslední známé verze na disku
 let writing = false;       // právě probíhá zápis
 let pending = false;       // během zápisu přišla další změna
 
-/* --- drobné IndexedDB úložiště jen pro handle --- */
-const IDB_NAME = "sternport", IDB_STORE = "handles", IDB_KEY = "dataFile";
+/* --- drobné IndexedDB úložiště: handle datového souboru a nastavení prohlížeče --- */
+const IDB_NAME = "sternport", IDB_VERSION = 2;
+const IDB_STORE = "handles", IDB_KEY = "dataFile";
+const IDB_SETTINGS = "settings", IDB_SETTINGS_KEY = "app";
 function idb(){
   return new Promise((res, rej)=>{
-    const r = indexedDB.open(IDB_NAME, 1);
-    r.onupgradeneeded = ()=> r.result.createObjectStore(IDB_STORE);
-    r.onsuccess = ()=> res(r.result);
-    r.onerror   = ()=> rej(r.error);
+    let settled = false;
+    const r = indexedDB.open(IDB_NAME, IDB_VERSION);
+    r.onupgradeneeded = ()=>{
+      // jen chybějící úložiště — "handles" z verze 1 i s uloženým souborem zůstává
+      for(const name of [IDB_STORE, IDB_SETTINGS])
+        if(!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name);
+    };
+    r.onblocked = ()=>{
+      // upgrade drží jiná otevřená záložka se starší verzí — pokračujeme bez IndexedDB
+      console.warn("SternPort: upgrade IndexedDB blokuje jiná otevřená záložka");
+      settled = true; rej(new Error("IndexedDB blocked"));
+    };
+    r.onsuccess = ()=>{
+      const db = r.result;
+      if(settled){ db.close(); return; }   // otevřelo se až po vzdání — hned zavřít
+      db.onversionchange = ()=> db.close();
+      settled = true; res(db);
+    };
+    r.onerror = ()=>{ if(!settled){ settled = true; rej(r.error); } };
   });
 }
-function idbOp(mode, fn){
+/** Jedna operace = jedno spojení; zavře se po dokončení transakce. */
+function idbOp(store, mode, fn){
   return idb().then(db => new Promise((res, rej)=>{
-    const req = fn(db.transaction(IDB_STORE, mode).objectStore(IDB_STORE));
-    req.onsuccess = ()=> res(req.result);
-    req.onerror   = ()=> rej(req.error);
+    try{
+      const tx = db.transaction(store, mode);
+      const req = fn(tx.objectStore(store));
+      tx.oncomplete = ()=>{ db.close(); res(req.result); };
+      tx.onabort    = ()=>{ db.close(); rej(tx.error || req.error); };
+    }catch(err){ db.close(); rej(err); }
   }));
 }
-const handleLoad   = ()=> idbOp("readonly",  st => st.get(IDB_KEY));
-const handleStore  = h => idbOp("readwrite", st => st.put(h, IDB_KEY));
-const handleForget = ()=> idbOp("readwrite", st => st.delete(IDB_KEY));
+const handleLoad   = ()=> idbOp(IDB_STORE, "readonly",  st => st.get(IDB_KEY));
+const handleStore  = h => idbOp(IDB_STORE, "readwrite", st => st.put(h, IDB_KEY));
+const handleForget = ()=> idbOp(IDB_STORE, "readwrite", st => st.delete(IDB_KEY));
+
+/** Nastavení z IndexedDB; při jakékoli chybě výchozí a běh dál jen v paměti. */
+async function loadSettings(){
+  try{
+    return normalizeSettings(await idbOp(IDB_SETTINGS, "readonly", st => st.get(IDB_SETTINGS_KEY)));
+  }catch(err){
+    console.warn("SternPort: nastavení nejde načíst, platí výchozí", err);
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+/** Nastavení platí hned; když zápis selže, aspoň do zavření okna. Vrací, zda se uložilo. */
+async function saveSettings(s){
+  settings = normalizeSettings(s);
+  try{
+    await idbOp(IDB_SETTINGS, "readwrite", st => st.put(settings, IDB_SETTINGS_KEY));
+    return true;
+  }catch(err){
+    toast("Nastavení se nepodařilo uložit — platí jen do zavření okna");
+    return false;
+  }
+}
 
 /* --- oprávnění: dotaz bez gesta, žádost jen po kliknutí --- */
 async function hasPermission(h){
@@ -676,6 +718,18 @@ function normalizeData(raw){
   if(!pages.length) return { ok:false, reason:"soubor neobsahuje žádnou podstránku" };
   return { ok:true, data:{ version:1, pages }, notes };
 }
+
+/* Nastavení patří prohlížeči (IndexedDB), ne datovému souboru. lang:null = podle prohlížeče. */
+const DEFAULT_SETTINGS = Object.freeze({ favicons:false, lang:null });
+
+/** Vždy vrátí platné nastavení: neplatné hodnoty → výchozí, neznámé klíče pryč. */
+function normalizeSettings(raw){
+  const s = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    favicons: typeof s.favicons === "boolean" ? s.favicons : DEFAULT_SETTINGS.favicons,
+    lang: s.lang === "cs" || s.lang === "en" || s.lang === null ? s.lang : DEFAULT_SETTINGS.lang
+  };
+}
 /* === END PURE === */
 
 function blankState(){
@@ -686,6 +740,7 @@ function blankState(){
 }
 
 let state = blankState();
+let settings = { ...DEFAULT_SETTINGS };   // výchozí hned — žádné vykreslení před načtením nevolá Google
 let activePageId = null;
 let query = "";
 const expanded = new Set();   // rozbalené sekce — jen za běhu, neukládá se
@@ -1053,6 +1108,38 @@ async function importData(){
 }
 
 /* ==============================================================
+   NASTAVENÍ (prohlížeče, ne dat)
+   ============================================================== */
+/** Jeden select na klíč nastavení; v = skutečná hodnota, value = text pro <option>. */
+const SETTINGS_FIELDS = [
+  { key:"favicons", label:"Ikony webů",
+    options:[
+      { value:"off", label:"Vypnuto (výchozí)",                  v:false },
+      { value:"on",  label:"Zapnuto — načítat ze služby Google", v:true }
+    ],
+    hint:"Při zapnutí se doména každého odkazu odešle Googlu (www.google.com/s2/favicons). Bez toho se ukazují písmena." }
+];
+
+async function settingsDialog(){
+  const r = await openForm({
+    eyebrow:"Nastavení", title:"Platí pro tento prohlížeč",
+    fields:SETTINGS_FIELDS.map(f => ({
+      name:f.key, label:f.label, type:"select", hint:f.hint, options:f.options,
+      value:(f.options.find(o => o.v === settings[f.key]) || f.options[0]).value
+    }))
+  });
+  if(!r) return;
+  const next = { ...settings };
+  SETTINGS_FIELDS.forEach(f => {
+    const o = f.options.find(x => x.value === r[f.key]);
+    if(o) next[f.key] = o.v;
+  });
+  const stored = await saveSettings(next);
+  render();
+  if(stored) toast("Nastavení uloženo");
+}
+
+/* ==============================================================
    IMPORT ZÁLOŽEK Z PROHLÍŽEČE (formát Netscape bookmarks.html)
    ============================================================== */
 /** Projde strom <DL>/<DT> a vrátí ploché položky s cestou složek. */
@@ -1248,7 +1335,7 @@ async function quickPaste(){
 function faviconHtml(url, label){
   const h = hostOf(url);
   const initial = esc((label||h||"?").trim().charAt(0) || "?");
-  if(!h) return `<span class="fav">${initial}</span>`;
+  if(!h || !settings.favicons || !safeHref(url)) return `<span class="fav">${initial}</span>`;
   return `<span class="fav">${initial}</span>
     <img class="fav" alt="" src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(h)}"
          onload="this.previousElementSibling.remove()" onerror="this.remove()">`;
@@ -1553,7 +1640,8 @@ document.getElementById("more").onclick = async ()=>{
         { value:"file",      label:"Změnit datový soubor" },
         { value:"detach",    label:"Odpojit datový soubor" },
         { value:"export",    label:"Exportovat data (JSON)" },
-        { value:"import",    label:"Importovat data (JSON)" }
+        { value:"import",    label:"Importovat data (JSON)" },
+        { value:"settings",  label:"Nastavení…" }
       ]}],
     submitLabel:"Provést"
   });
@@ -1561,7 +1649,7 @@ document.getElementById("more").onclick = async ()=>{
   ({
     paste:quickPaste, bookmarks:importBookmarks, marklet:showBookmarklet,
     rename:renamePage, delete:deletePage, file:connectDialog, detach:detachFile,
-    export:exportData, import:importData
+    export:exportData, import:importData, settings:settingsDialog
   })[r.what]();
 };
 
@@ -1591,6 +1679,8 @@ document.addEventListener("keydown", e=>{
 (async function init(){
   activePageId = homePage().id;
   render();                 // hned něco ukaž, ať okno není prázdné
+  settings = await loadSettings();   // nastavení prohlížeče; při chybě zůstane výchozí
+  if(Object.keys(DEFAULT_SETTINGS).some(k => settings[k] !== DEFAULT_SETTINGS[k])) render();
   await initStorage();      // pak dolož obsah ze souboru
   activePageId = pageById(activePageId) ? activePageId : homePage().id;
   render();
