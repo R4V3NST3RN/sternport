@@ -845,7 +845,10 @@ function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false,
     const form = dlg.querySelector("form");
     if(danger) dlg.querySelector('button[type=submit]').style.borderColor = "var(--danger)";
 
-    form.querySelector("[data-cancel]").onclick = ()=>{ dlg.close(); resolve(null); };
+    // Promise řeší až událost "close" — jinak by opožděné "close" předchozího
+    // dialogu (sdílíme jeden <dialog>) zrušilo tento navazující.
+    let result = null;
+    form.querySelector("[data-cancel]").onclick = ()=> dlg.close();
     form.onsubmit = async e=>{
       e.preventDefault();
       const out = {};
@@ -865,9 +868,10 @@ function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false,
         errEl.hidden = false;
         return;
       }
-      dlg.close(); resolve(out);
+      result = out;
+      dlg.close();
     };
-    dlg.addEventListener("close", ()=>resolve(null), { once:true });
+    dlg.addEventListener("close", ()=>resolve(result), { once:true });
     dlg.showModal();
     const first = form.querySelector("input,select,textarea");
     if(first){ first.focus(); if(first.select) first.select(); }
@@ -885,9 +889,10 @@ function confirmDialog(title, text, okLabel="Smazat"){
           <button type="submit" class="btn" style="border-color:var(--danger);color:var(--danger)">${esc(okLabel)}</button>
         </div>
       </form>`;
-    dlg.querySelector("[data-cancel]").onclick = ()=>{ dlg.close(); resolve(false); };
-    dlg.querySelector("form").onsubmit = e=>{ e.preventDefault(); dlg.close(); resolve(true); };
-    dlg.addEventListener("close", ()=>resolve(false), { once:true });
+    let result = false;   // promise řeší až událost "close", viz openForm
+    dlg.querySelector("[data-cancel]").onclick = ()=> dlg.close();
+    dlg.querySelector("form").onsubmit = e=>{ e.preventDefault(); result = true; dlg.close(); };
+    dlg.addEventListener("close", ()=>resolve(result), { once:true });
     dlg.showModal();
   });
 }
