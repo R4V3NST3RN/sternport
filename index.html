@@ -215,6 +215,14 @@ img.fav{object-fit:contain; background:transparent}
 .tab.drop-before{box-shadow:-2px 0 0 var(--accent)}
 .tab.drop-after{box-shadow:2px 0 0 var(--accent)}
 
+/* úpravy zablokované (do datového souboru teď nejde bezpečně zapisovat) — hledání a odkazy fungují dál */
+body.locked #addLink, body.locked #addSection, body.locked #addPage,
+body.locked [data-act="add-here"], body.locked [data-act="ren-sec"], body.locked [data-act="del-sec"],
+body.locked [data-act="edit-link"], body.locked [data-act="del-link"],
+body.locked [data-act="add-section"], body.locked [data-act="add-link"],
+body.locked .handle{opacity:.4; cursor:not-allowed}
+body.locked .link{cursor:default}
+
 .section-foot{padding:0 8px 8px}
 .expand{
   width:100%; padding:7px; border-radius:var(--r-sm);
@@ -345,6 +353,9 @@ let handle = null;         // odkaz na datový soubor
 let lastMod = 0;           // čas poslední známé verze na disku
 let writing = false;       // právě probíhá zápis
 let pending = false;       // během zápisu přišla další změna
+let unsaved = false;       // stav má změny, které ještě nejsou v souboru
+let firstLoad = false;     // handle je připojený, ale soubor se ještě nepodařilo poprvé načíst (start)
+let lock = null;           // proč teď nejde upravovat: "permission" | "writeAccess" | "readFailed" | "paused" | null
 
 /* --- drobné IndexedDB úložiště: handle datového souboru a nastavení prohlížeče --- */
 const IDB_NAME = "sternport", IDB_VERSION = 2;
@@ -416,6 +427,28 @@ async function hasPermission(h){
 async function askPermission(h){
   return (await h.requestPermission({ mode:"readwrite" })) === "granted";
 }
+/** Dotaz na právo k zápisu, kde výjimka znamená „bez práva“. */
+async function mayWrite(h){
+  try{ return await hasPermission(h); }catch(err){ return false; }
+}
+
+/* --- zámek úprav: soubor je připojený nebo zapamatovaný, ale teď do něj nejde bezpečně zapisovat --- */
+function setLock(code){
+  lock = code;
+  document.body.classList.toggle("locked", !!lock);
+  for(const id of ["addLink", "addSection", "addPage"]){
+    const el = document.getElementById(id);
+    lock ? el.setAttribute("aria-disabled", "true") : el.removeAttribute("aria-disabled");
+  }
+}
+/** Centrální kontrola každé akce, která mění data (na začátku a znovu po dialogu). */
+function guardEdit(){
+  if(!lock) return true;
+  const reason = { permission:tref("lock.permission"), writeAccess:tref("lock.writeAccess"),
+                   readFailed:tref("lock.readFailed"), paused:tref("lock.paused") }[lock];
+  toast(t("toast.editBlocked", { reason }), { error:true });
+  return false;
+}
 
 /* --- čtení a zápis --- */
 /**
@@ -436,28 +469,39 @@ async function readDataFile(h){
   return r.ok ? { kind:"ok", data:r.data, notes:r.notes, lastModified }
               : { kind:"invalid", reason:r.reason, lastModified };
 }
-async function writeFile(){
-  const w = await handle.createWritable();
+async function writeFile(h){
+  await h.getFile();                  // chybějící soubor → NotFoundError; createWritable by ho potichu založil znovu
+  const w = await h.createWritable();
   await w.write(JSON.stringify(state, null, 2));
   await w.close();
-  lastMod = (await handle.getFile()).lastModified;
+  lastMod = (await h.getFile()).lastModified;
 }
 
 let saveTimer = null;
 function save(){
+  unsaved = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush, 400);
 }
 async function flush(){
+  if(lock) return;                    // zápis pozastavený — změna zůstává v unsaved
   if(!handle){ setChip("chip.notConnected", true); return; }
   if(writing){ pending = true; return; }
   writing = true;
+  const h = handle;
+  unsaved = false;                    // změna během zápisu ho přes save() nastaví znovu
   try{
-    await writeFile();
-    setChip("chip.fileName", false, { name:handle.name });
+    await writeFile(h);
+    setChip("chip.fileName", false, { name:h.name });
   }catch(err){
-    setChip("chip.writeFailed", true);
-    toast(t("toast.writeFailed"), { error:true });
+    unsaved = true;
+    if(h !== handle) return;          // soubor se mezitím vyměnil
+    if(err && err.name === "NotFoundError") fileGone(h);
+    else if(err && err.name === "NotAllowedError") lockWriteAccess(h);
+    else{
+      setChip("chip.writeFailed", true);
+      toast(t("toast.writeFailed"), { error:true });
+    }
   }finally{
     writing = false;
     if(pending){ pending = false; flush(); }
@@ -475,20 +519,39 @@ async function pickFile(create){
       toast(t("toast.fileUnusable", { name:h.name, reason:tref("reason." + r.reason) }), { error:true });
       return;
     }
+    // aktivace z výběru souboru platí jen pár sekund — o zápis požádat hned, bez dialogu a čekání
+    let writable = true;
+    if(!create){
+      try{ writable = await askPermission(h); }catch(err){ writable = false; }
+    }
+    if(r.kind === "empty" && writable){
+      try{ await writeFile(h); }          // prázdný nebo nový soubor — založíme obsah, teprve pak připojit
+      catch(err){
+        if(!err || err.name !== "NotAllowedError") throw err;   // jiná chyba → nepřipojit
+        writable = false;
+      }
+    }
     handle = h;
+    firstLoad = false;
     await handleStore(h);
 
     if(r.kind === "ok"){
       state = r.data;                     // obsah souboru má přednost
       activePageId = homePage().id;
       lastMod = r.lastModified;
+      unsaved = false;
       toast(t("toast.loadedFrom", { name:h.name }) + notesSuffix(r.notes));
-    }else{
-      await writeFile();                  // prázdný nebo nový soubor — založíme obsah
+    }else if(writable){
       toast(t("toast.createdIn", { name:h.name }));
+    }else{
+      lastMod = r.lastModified;           // prázdný soubor bez práva — obsah obrazovky se zapíše po udělení práva
+      unsaved = true;
     }
-    banner(null);
-    setChip("chip.fileName", false, { name:h.name });
+    if(writable){
+      setLock(null);
+      banner(null);
+      setChip("chip.fileName", false, { name:h.name });
+    }else lockWriteAccess(h);
     render();
   }catch(err){
     if(err && err.name !== "AbortError") toast(t("toast.openFailed"), { error:true });
@@ -498,8 +561,78 @@ async function pickFile(create){
 async function detachFile(){
   await handleForget();
   handle = null;
+  firstLoad = false;
+  setLock(null);
   setChip("chip.notConnected", true);
   bannerConnect("banner.detached");
+}
+
+/* --- soubor teď nejde bezpečně používat --- */
+/** Zapamatovaný soubor zapomenout; selhání IndexedDB jen zalogovat. */
+function forgetStored(){
+  return handleForget().catch(err => console.warn("SternPort: the stored file could not be forgotten", err));
+}
+/** Soubor zmizel (přejmenovaný, smazaný) — jako reconnect u chybějícího souboru: odpojit, nic nezapisovat. */
+function fileGone(h){
+  forgetStored();
+  handle = null;
+  firstLoad = false;
+  clearTimeout(saveTimer);
+  setLock(null);
+  setChip("chip.readFailed", true);
+  bannerConnect("banner.fileUnusable", { name:h.name, reason:tref("reason.notFound") });
+}
+/** Soubor je připojený bez práva k zápisu — proužek nabídne udělení práva (klik = aktivace uživatele). */
+function lockWriteAccess(h){
+  setLock("writeAccess");
+  setChip("chip.readOnly", true);
+  bannerConnect("banner.noWriteAccess", { name:h.name }, grantWrite, tref("banner.grantButton"));
+}
+/** Čtení selhalo — zápis stojí do příštího úspěšného čtení; handle zůstává, focus to zkouší dál. */
+function lockReadFailed(h){
+  setLock("readFailed");
+  clearTimeout(saveTimer);
+  setChip("chip.readFailed", true);
+  bannerConnect("banner.readFailed", { name:h.name }, retryRead, tref("banner.retryButton"));
+  toast(t("toast.readFailedRetry"), { error:true });
+}
+
+let granting = false;
+async function grantWrite(){
+  const h = handle;
+  if(!h || granting) return;          // dvojklik během běžící žádosti se ignoruje
+  granting = true;
+  try{
+    // requestPermission musí být první await — jinak Chrome ztratí aktivaci uživatele
+    let ok = false;
+    try{ ok = await askPermission(h); }catch(err){ ok = false; }
+    if(h !== handle) return;
+    if(!ok){ toast(t("toast.writeAccessDenied"), { error:true }); return; }
+    await checkFile();                // u chybějícího souboru requestPermission nic nevyhodí — ověří getFile
+  }finally{
+    granting = false;
+  }
+}
+let retrying = false;
+async function retryRead(){
+  if(retrying) return;
+  retrying = true;
+  try{ await checkFile(); }finally{ retrying = false; }
+}
+
+/**
+ * Po úspěšném čtení: zámek kvůli čtení nebo právu padá jen s právem k zápisu.
+ * Neuložené změny se zapíšou, jen když čtení nezjistilo změnu zvenčí (writeUnsaved).
+ */
+async function resume(h, writeUnsaved){
+  if(lock !== "readFailed" && lock !== "writeAccess") return;
+  const ok = await mayWrite(h);
+  if(h !== handle) return;
+  if(!ok){ if(lock !== "writeAccess") lockWriteAccess(h); return; }
+  setLock(null);
+  banner(null);
+  setChip("chip.fileName", false, { name:h.name });
+  if(writeUnsaved && unsaved) save(); else unsaved = false;
 }
 
 /* --- dialog pro výběr souboru --- */
@@ -527,7 +660,7 @@ function connectDialog(){
 
 /* --- stavový proužek a chip v hlavičce ---
    Pamatují si klíč + parametry, ne hotový text — applyLanguage je pak přeloží. */
-let bannerState = null;   // {key, params, connect, onConnect} | null
+let bannerState = null;   // {key, params, connect, onConnect, button} | null
 let chipState = { key:"chip.notConnected", params:null, warn:false };
 
 /** Proužek s HTML šablonou ze slovníku (klíč *Html); parametry se escapují. */
@@ -535,17 +668,17 @@ function banner(key, params){
   bannerState = key ? { key, params, connect:false } : null;
   renderBanner();
 }
-/** Proužek s prostým textem a tlačítkem „Připojit soubor“ (výchozí akce connectDialog). */
-function bannerConnect(key, params, onConnect = connectDialog){
-  bannerState = { key, params, connect:true, onConnect };
+/** Proužek s prostým textem a tlačítkem — výchozí „Připojit soubor“ s akcí connectDialog; button = tref popisku. */
+function bannerConnect(key, params, onConnect = connectDialog, button = tref("banner.connectButton")){
+  bannerState = { key, params, connect:true, onConnect, button };
   renderBanner();
 }
 function renderBanner(){
   const box = document.getElementById("storageBanner");
   if(!bannerState){ box.innerHTML = ""; return; }
-  const { key, params, connect, onConnect } = bannerState;
+  const { key, params, connect, onConnect, button } = bannerState;
   if(connect){
-    box.innerHTML = `<div class="banner">${esc(t(key, params))} <button class="btn" id="connectBtn" style="margin-left:10px;padding:5px 10px">${esc(t("banner.connectButton"))}</button></div>`;
+    box.innerHTML = `<div class="banner">${esc(t(key, params))} <button class="btn" id="connectBtn" style="margin-left:10px;padding:5px 10px">${esc(t(button.key))}</button></div>`;
     document.getElementById("connectBtn").onclick = onConnect;
   }else{
     const safe = params && Object.fromEntries(Object.entries(resolveParams(params)).map(([k, v]) => [k, esc(v)]));
@@ -590,29 +723,8 @@ async function initStorage(){
     setChip("chip.notConnected", true);
     return;
   }
-  if(await hasPermission(stored)){
-    try{
-      const r = await readDataFile(stored);
-      if(r.kind === "invalid"){
-        await handleForget();             // do nečitelného souboru se nezapisuje
-        setChip("chip.readFailed", true);
-        bannerConnect("banner.fileUnusable", { name:stored.name, reason:tref("reason." + r.reason) });
-        return;
-      }
-      handle = stored;
-      lastMod = r.lastModified;
-      if(r.kind === "ok"){
-        state = r.data;
-        const fixed = notesText(r.notes);
-        if(fixed) toast(t("notes.loaded", { list:fixed }));
-      }
-      setChip("chip.fileName", false, { name:stored.name });
-      banner(null);
-    }catch(err){
-      setChip("chip.readFailed", true);
-      bannerConnect("banner.moved", { name:stored.name });
-      handle = null;
-    }
+  if(await mayWrite(stored)){             // výjimka dotazu → jako bez práva (čeká na potvrzení)
+    await loadStored(stored);
   }else{
     // oprávnění se po restartu prohlížeče ztrácí, obnovit ho smí jen klik
     let reconnecting = false;
@@ -631,6 +743,7 @@ async function initStorage(){
           }
           if(r.kind === "invalid"){
             await handleForget();
+            setLock(null);                // bez souboru se dál upravuje v paměti
             setChip("chip.readFailed", true);
             bannerConnect("banner.fileUnusable", { name:stored.name, reason:tref("reason." + r.reason) });
             return;
@@ -638,6 +751,7 @@ async function initStorage(){
           handle = stored;
           lastMod = r.lastModified;
           if(r.kind === "ok"){ state = r.data; activePageId = homePage().id; }
+          setLock(null);
           banner(null); setChip("chip.fileName", false, { name:stored.name }); render();
           const fixed = r.kind === "ok" && notesText(r.notes);
           if(fixed) toast(t("notes.loaded", { list:fixed }));
@@ -647,6 +761,7 @@ async function initStorage(){
       }catch(err){
         // proužek zůstane a jde to zkusit znovu; soubor se nepřipojí, takže se do něj nezapisuje
         if(handle === stored) handle = null;
+        setLock("permission");
         setChip("chip.awaitingPermission", true);
         bannerConnect("banner.awaitingPermission", { name:stored.name }, reconnect);
         toast(t("toast.reconnectFailed"), { error:true });
@@ -654,37 +769,103 @@ async function initStorage(){
         reconnecting = false;
       }
     };
+    setLock("permission");
     bannerConnect("banner.awaitingPermission", { name:stored.name }, reconnect);
     setChip("chip.awaitingPermission", true);
   }
 }
 
+/**
+ * První načtení zapamatovaného souboru s právem k zápisu — při startu i přes „zkusit znovu“
+ * ze startovního stavu (firstLoad). Obsah souboru nahradí stav, bez toastu o změně zvenčí.
+ */
+async function loadStored(h){
+  let r;
+  try{ r = await readDataFile(h); }
+  catch(err){
+    if(handle && handle !== h) return;  // mezitím připojený jiný soubor
+    if(err && err.name === "NotFoundError"){ fileGone(h); return; }
+    handle = h;                         // jiná chyba — připojený, ale zápis stojí do úspěšného čtení
+    firstLoad = true;
+    lockReadFailed(h);
+    return;
+  }
+  if(handle && handle !== h) return;
+  if(r.kind === "invalid"){
+    handle = null;
+    firstLoad = false;
+    setLock(null);
+    await forgetStored();               // do nečitelného souboru se nezapisuje
+    setChip("chip.readFailed", true);
+    bannerConnect("banner.fileUnusable", { name:h.name, reason:tref("reason." + r.reason) });
+    return;
+  }
+  handle = h;
+  firstLoad = false;
+  lastMod = r.lastModified;
+  if(r.kind === "ok"){
+    state = r.data;
+    activePageId = homePage().id;
+    unsaved = false;
+  }
+  if(await mayWrite(h)){
+    setLock(null);
+    setChip("chip.fileName", false, { name:h.name });
+    banner(null);
+  }else lockWriteAccess(h);
+  render();
+  const fixed = r.kind === "ok" && notesText(r.notes);
+  if(fixed) toast(t("notes.loaded", { list:fixed }));
+}
+
 /* --- soubor mohl změnit git, editor nebo druhé okno --- */
-window.addEventListener("focus", async ()=>{
-  if(!handle || writing) return;
+/** Kontrola souboru na disku: návrat do okna, „zkusit znovu“ a po udělení práva k zápisu. */
+async function checkFile(){
   const h = handle;
+  if(!h || writing) return;
+  if(firstLoad){ await loadStored(h); return; }
+  let r = null;                         // null = soubor se zvenčí nezměnil
   try{
     const file = await h.getFile();
-    if(file.lastModified > lastMod + 50){
-      const r = await readDataFile(h);
-      if(r.kind === "ok"){
-        state = r.data;
-        if(!pageById(activePageId)) activePageId = homePage().id;
-        lastMod = r.lastModified;
-        render();
-        toast(t("toast.reloaded") + notesSuffix(r.notes));
-      }else if(r.kind === "invalid"){
-        handle = null;                    // do nečitelného souboru se nezapisuje
-        clearTimeout(saveTimer);
-        setChip("chip.writePaused", true);
-        bannerConnect("banner.changedUnreadable", { reason:tref("reason." + r.reason) });
-      }
-    }
+    if(file.lastModified > lastMod + 50) r = await readDataFile(h);
   }catch(err){
-    setChip("chip.readFailed", true);
-    toast(t("toast.readFailedRetry"), { error:true });
+    if(h !== handle) return;
+    if(err && err.name === "NotFoundError") fileGone(h); else lockReadFailed(h);
+    return;
   }
-});
+  if(h !== handle) return;
+  if(r && r.kind === "ok"){
+    state = r.data;
+    unsaved = false;                    // změna zvenčí má přednost — neuložené změny se zahodí
+    if(!pageById(activePageId)) activePageId = homePage().id;
+    lastMod = r.lastModified;
+    render();
+    toast(t("toast.reloaded") + notesSuffix(r.notes));
+  }else if(r && r.kind === "invalid"){
+    handle = null;                      // do nečitelného souboru se nezapisuje
+    clearTimeout(saveTimer);
+    setLock("paused");
+    setChip("chip.writePaused", true);
+    bannerConnect("banner.changedUnreadable", { reason:tref("reason." + r.reason) });
+    return;
+  }
+  await resume(h, !r);
+}
+
+let checkQueued = false;
+/** S otevřeným dialogem až po jeho zavření — akce v dialogu drží odkazy na současná data. */
+function checkWhenIdle(){
+  if(dlg.open){
+    if(!checkQueued){
+      checkQueued = true;
+      // setTimeout: navazující dialog (menu → akce) se otevře dřív a kontrola počká i na něj
+      dlg.addEventListener("close", ()=>{ checkQueued = false; setTimeout(checkWhenIdle); }, { once:true });
+    }
+    return;
+  }
+  checkFile();
+}
+window.addEventListener("focus", checkWhenIdle);
 
 /* ==============================================================
    DATA
@@ -821,19 +1002,28 @@ const I18N = {
     "chip.memoryOnly": "Memory only",
     "chip.awaitingPermission": "Awaiting permission",
     "chip.writePaused": "Writing paused",
+    "chip.readOnly": "Read only",
     "chip.titleConnected": "Data file — click to change",
     "chip.titleNone": "No file connected",
 
     "banner.connectButton": "Connect file",
+    "banner.grantButton": "Allow writing",
+    "banner.retryButton": "Try again",
     "banner.fileProtocolHtml": "Opened via <b>file://</b> — in this mode the browser won't allow writing to a file. In the folder run <code>python3 -m http.server 8080 --bind 127.0.0.1</code> and open <code>http://localhost:8080/</code>.",
     "banner.insecureHtml": "The browser won't allow writing to a file from this address. Open <code>{url}</code> on this computer instead. Until then, changes live only in this window — save them via <b>⋯ → Export data (JSON)</b>.",
     "banner.noFsApiHtml": "This browser can't write to a file (it needs a Chromium-based browser such as Chrome or Edge). Changes live only in this window — save them via <b>⋯ → Export data (JSON)</b>.",
     "banner.detached": "SternPort is not connected to a file. Changes are not saved anywhere.",
     "banner.noFile": "No data file selected yet.",
     "banner.fileUnusable": "File {name} can't be used — {reason}. Disconnected; nothing will be written.",
-    "banner.moved": "File {name} could not be read — it may have been moved.",
-    "banner.awaitingPermission": "The browser needs your permission to access {name} again.",
-    "banner.changedUnreadable": "The file changed and can't be read; writing is paused — {reason}.",
+    "banner.awaitingPermission": "The browser needs your permission to access {name} again. Editing is blocked until then.",
+    "banner.changedUnreadable": "The file changed and can't be read; writing is paused — {reason}. Editing is blocked.",
+    "banner.noWriteAccess": "File {name} is open read only — the browser hasn't allowed writing. Editing is blocked.",
+    "banner.readFailed": "File {name} could not be read. Writing is paused and editing is blocked until it can be read again.",
+
+    "lock.permission": "the browser is waiting for your permission to access the data file",
+    "lock.writeAccess": "the app isn't allowed to write to the data file",
+    "lock.readFailed": "the data file could not be read",
+    "lock.paused": "the data file changed and can't be read",
 
     "reason.notJson": "the file is not valid JSON",
     "reason.notSternport": "the file doesn't contain SternPort data",
@@ -1022,7 +1212,9 @@ const I18N = {
     "toast.openFailed": "The file could not be opened",
     "toast.reloaded": "The file changed outside the app — reloaded",
     "toast.readFailedRetry": "The file could not be read — will try again when you return to this window",
-    "toast.reconnectFailed": "Couldn't reconnect the file — try again"
+    "toast.reconnectFailed": "Couldn't reconnect the file — try again",
+    "toast.editBlocked": "Editing is blocked — {reason}",
+    "toast.writeAccessDenied": "The browser didn't allow writing — editing stays blocked"
   },
   cs:{
     "search.placeholder": "Hledat odkaz…",
@@ -1039,19 +1231,28 @@ const I18N = {
     "chip.memoryOnly": "Jen v paměti",
     "chip.awaitingPermission": "Čeká na potvrzení",
     "chip.writePaused": "Zápis pozastaven",
+    "chip.readOnly": "Jen pro čtení",
     "chip.titleConnected": "Datový soubor — klikni pro změnu",
     "chip.titleNone": "Není připojen žádný soubor",
 
     "banner.connectButton": "Připojit soubor",
+    "banner.grantButton": "Povolit zápis",
+    "banner.retryButton": "Zkusit znovu",
     "banner.fileProtocolHtml": "Otevřeno přes <b>file://</b> — v tomto režimu prohlížeč zápis do souboru nepovolí. Spusť ve složce <code>python3 -m http.server 8080 --bind 127.0.0.1</code> a otevři <code>http://localhost:8080/</code>.",
     "banner.insecureHtml": "Z této adresy prohlížeč zápis do souboru nepovolí. Otevři místo ní <code>{url}</code> na tomto počítači. Do té doby platí změny jen v tomto okně — ulož si je přes <b>⋯ → Exportovat data (JSON)</b>.",
     "banner.noFsApiHtml": "Tenhle prohlížeč neumí zapisovat do souboru (potřebuje prohlížeč postavený na Chromiu, např. Chrome nebo Edge). Změny platí jen v tomto okně — ulož si je přes <b>⋯ → Exportovat data (JSON)</b>.",
     "banner.detached": "SternPort není připojen k souboru. Změny se nikam neukládají.",
     "banner.noFile": "Zatím není vybraný datový soubor.",
     "banner.fileUnusable": "Soubor {name} nejde použít — {reason}. Odpojeno, nic se nezapisuje.",
-    "banner.moved": "Soubor {name} se nepodařilo přečíst — možná se přesunul.",
-    "banner.awaitingPermission": "Prohlížeč čeká na potvrzení přístupu k souboru {name}.",
-    "banner.changedUnreadable": "Soubor se změnil a nejde přečíst, zápis je pozastavený — {reason}.",
+    "banner.awaitingPermission": "Prohlížeč čeká na potvrzení přístupu k souboru {name}. Do té doby jsou úpravy zablokované.",
+    "banner.changedUnreadable": "Soubor se změnil a nejde přečíst, zápis je pozastavený — {reason}. Úpravy jsou zablokované.",
+    "banner.noWriteAccess": "Soubor {name} je otevřený jen pro čtení — prohlížeč nepovolil zápis. Úpravy jsou zablokované.",
+    "banner.readFailed": "Soubor {name} se nepodařilo přečíst. Zápis je pozastavený a úpravy jsou zablokované, dokud ho nepůjde znovu přečíst.",
+
+    "lock.permission": "prohlížeč čeká na potvrzení přístupu k datovému souboru",
+    "lock.writeAccess": "aplikace nemá právo zapisovat do datového souboru",
+    "lock.readFailed": "datový soubor se nepodařilo přečíst",
+    "lock.paused": "datový soubor se změnil a nejde přečíst",
 
     "reason.notJson": "soubor není platný JSON",
     "reason.notSternport": "soubor neobsahuje data SternPortu",
@@ -1240,7 +1441,9 @@ const I18N = {
     "toast.openFailed": "Soubor se nepodařilo otevřít",
     "toast.reloaded": "Soubor se změnil zvenčí — načteno znovu",
     "toast.readFailedRetry": "Soubor se nepodařilo přečíst — zkusím to znovu při návratu do okna",
-    "toast.reconnectFailed": "Soubor se nepodařilo znovu připojit — zkus to znovu"
+    "toast.reconnectFailed": "Soubor se nepodařilo znovu připojit — zkus to znovu",
+    "toast.editBlocked": "Úpravy jsou zablokované — {reason}",
+    "toast.writeAccessDenied": "Prohlížeč zápis nepovolil — úpravy zůstávají zablokované"
   }
 };
 /* === END I18N === */
@@ -1379,7 +1582,7 @@ function openForm({ eyebrow, title, fields, submitLabel=t("common.save"), danger
     const body = fields.map(f=>{
       if(f.type === "select"){
         const opts = f.options.map(o =>
-          `<option value="${esc(o.value)}"${o.value===f.value?" selected":""}>${esc(o.label)}</option>`).join("");
+          `<option value="${esc(o.value)}"${o.value===f.value?" selected":""}${o.disabled?" disabled":""}>${esc(o.label)}</option>`).join("");
         return `<label><span>${esc(f.label)}</span><select name="${esc(f.name)}">${opts}</select>${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
       }
       if(f.type === "textarea"){
@@ -1478,12 +1681,13 @@ function confirmDialog(title, text, okLabel=t("common.delete")){
    AKCE — přidávání
    ============================================================== */
 async function actionAddPage(){
+  if(!guardEdit()) return;
   const r = await openForm({
     eyebrow:t("dialog.addPage.eyebrow"), title:t("dialog.addPage.title"),
     fields:[{ name:"name", label:t("dialog.addPage.name"), placeholder:t("dialog.addPage.placeholder") }],
     submitLabel:t("common.create")
   });
-  if(!r) return;
+  if(!r || !guardEdit()) return;
   const name = r.name || t("data.untitled");
   const page = { id:uid(), name, sections:[{ id:uid(), name:t("data.inbox"), inbox:true, links:[] }] };
   state.pages.push(page);
@@ -1493,6 +1697,7 @@ async function actionAddPage(){
 }
 
 async function actionAddSection(){
+  if(!guardEdit()) return;
   const r = await openForm({
     eyebrow:t("dialog.addSection.eyebrow"), title:t("dialog.addSection.title"),
     fields:[
@@ -1503,7 +1708,7 @@ async function actionAddSection(){
     ],
     submitLabel:t("common.create")
   });
-  if(!r) return;
+  if(!r || !guardEdit()) return;
   const page = pageById(r.page) || homePage();
   const name = r.name || t("data.untitled");
   page.sections.push({ id:uid(), name, links:[] });
@@ -1514,6 +1719,7 @@ async function actionAddSection(){
 
 /** Přidání odkazu s kaskádou: nevybraná stránka → hlavní, nevybraná sekce → „K rozšíření“. */
 async function actionAddLink(presetPageId, presetSectionId){
+  if(!guardEdit()) return;
   const pid = presetPageId || activePage().id;
   const inbox = inboxName(pageById(pid) || homePage());
   const sectionOptions = [{ value:"", label:t("field.unsortedOption", { inbox }) }];
@@ -1537,7 +1743,7 @@ async function actionAddLink(presetPageId, presetSectionId){
     submitLabel:t("dialog.addLink.submit"),
     validate:urlError
   });
-  if(!r) return;
+  if(!r || !guardEdit()) return;
 
   let page = pageById(r.page) || homePage();
   let section = null;
@@ -1560,6 +1766,7 @@ async function actionAddLink(presetPageId, presetSectionId){
    AKCE — úpravy a mazání
    ============================================================== */
 async function editLink(pageId, sectionId, linkId){
+  if(!guardEdit()) return;
   const page = pageById(pageId);
   const section = page.sections.find(s => s.id === sectionId);
   const link = section.links.find(l => l.id === linkId);
@@ -1577,7 +1784,7 @@ async function editLink(pageId, sectionId, linkId){
     ],
     validate:urlError
   });
-  if(!r) return;
+  if(!r || !guardEdit()) return;
 
   const [pTo, sTo] = r.target.split(":");
   link.label = r.label || labelFromUrl(r.url);
@@ -1592,14 +1799,16 @@ async function editLink(pageId, sectionId, linkId){
 }
 
 async function deleteLink(pageId, sectionId, linkId){
+  if(!guardEdit()) return;
   const section = pageById(pageId).sections.find(s => s.id === sectionId);
   const link = section.links.find(l => l.id === linkId);
-  if(!await confirmDialog(t("confirm.deleteLink.title"), t("confirm.deleteLink.text", { label:link.label }))) return;
+  if(!await confirmDialog(t("confirm.deleteLink.title"), t("confirm.deleteLink.text", { label:link.label })) || !guardEdit()) return;
   section.links = section.links.filter(l => l.id !== linkId);
   save(); render(); toast(t("toast.linkDeleted"));
 }
 
 async function renameSection(pageId, sectionId){
+  if(!guardEdit()) return;
   const page = pageById(pageId);
   const idx = page.sections.findIndex(s => s.id === sectionId);
   const section = page.sections[idx];
@@ -1610,23 +1819,25 @@ async function renameSection(pageId, sectionId){
         options:page.sections.map((s,i)=>({ value:String(i), label:`${i+1}. — ${s.name}` })),
         hint:t("dialog.editSection.posHint") }
     ] });
-  if(!r || !r.name) return;
+  if(!r || !r.name || !guardEdit()) return;
   section.name = r.name;
   moveInArray(page.sections, idx, Number(r.pos));
   save(); render();
 }
 
 async function deleteSection(pageId, sectionId){
+  if(!guardEdit()) return;
   const page = pageById(pageId);
   const section = page.sections.find(s => s.id === sectionId);
   const n = section.links.length;
   const msg = n ? tn("confirm.deleteSection.text", n) : t("confirm.deleteSection.empty");
-  if(!await confirmDialog(t("confirm.deleteSection.title", { name:section.name }), msg)) return;
+  if(!await confirmDialog(t("confirm.deleteSection.title", { name:section.name }), msg) || !guardEdit()) return;
   page.sections = page.sections.filter(s => s.id !== sectionId);
   save(); render(); toast(t("toast.sectionDeleted"));
 }
 
 async function renamePage(){
+  if(!guardEdit()) return;
   const page = activePage();
   const idx = state.pages.indexOf(page);
   const r = await openForm({ eyebrow:t("field.page"), title:t("dialog.editPage.title"),
@@ -1636,7 +1847,7 @@ async function renamePage(){
         options:state.pages.map((p,i)=>({ value:String(i), label:`${i+1}. — ${p.name}` })),
         hint:t("dialog.editPage.posHint") }
     ] });
-  if(!r || !r.name) return;
+  if(!r || !r.name || !guardEdit()) return;
   page.name = r.name;
   moveInArray(state.pages, idx, Number(r.pos));
   save(); render();
@@ -1649,11 +1860,12 @@ function moveInArray(arr, from, to){
 }
 
 async function deletePage(){
+  if(!guardEdit()) return;
   const page = activePage();
   if(page.id === homePage().id){ toast(t("toast.homeUndeletable"), { error:true }); return; }
   const n = page.sections.reduce((a,s)=>a+s.links.length,0);
   if(!await confirmDialog(t("confirm.deletePage.title", { name:page.name }),
-    t("confirm.deletePage.text", { sections:tn("count.sections", page.sections.length), links:tn("count.links", n) }))) return;
+    t("confirm.deletePage.text", { sections:tn("count.sections", page.sections.length), links:tn("count.links", n) })) || !guardEdit()) return;
   state.pages = state.pages.filter(p => p.id !== page.id);
   activePageId = homePage().id;
   save(); render(); toast(t("toast.pageDeleted"));
@@ -1670,13 +1882,14 @@ async function exportData(){
   });
 }
 async function importData(){
+  if(!guardEdit()) return;
   const r = await openForm({
     eyebrow:t("dialog.backup.eyebrow"), title:t("dialog.import.title"),
     fields:[{ name:"json", label:t("dialog.import.field"), type:"textarea", value:"",
       hint:t("dialog.import.hint") }],
     submitLabel:t("dialog.import.submit")
   });
-  if(!r || !r.json) return;
+  if(!r || !r.json || !guardEdit()) return;
   let parsed;
   try{
     parsed = JSON.parse(r.json);
@@ -1797,6 +2010,7 @@ function ensureSection(page, name){
 }
 
 async function importBookmarks(){
+  if(!guardEdit()) return;
   const r = await openForm({
     eyebrow:t("dialog.bookmarks.eyebrow"), title:t("dialog.bookmarks.title"),
     fields:[
@@ -1812,7 +2026,7 @@ async function importBookmarks(){
     ],
     submitLabel:t("dialog.bookmarks.submit")
   });
-  if(!r) return;
+  if(!r || !guardEdit()) return;
 
   const html = r.html || r.paste;
   if(!html){ toast(t("toast.noFileChosen"), { error:true }); return; }
@@ -1884,6 +2098,7 @@ function parseQuickLines(text){
 }
 
 async function quickPaste(){
+  if(!guardEdit()) return;
   let clip = "";
   try{ clip = await navigator.clipboard.readText(); }catch(err){ clip = ""; }
 
@@ -1902,7 +2117,7 @@ async function quickPaste(){
     ],
     submitLabel:t("dialog.paste.submit")
   });
-  if(!r) return;
+  if(!r || !guardEdit()) return;
 
   const parsed = parseQuickLines(r.text);
   const items = parsed.filter(it => it.url);
@@ -2060,6 +2275,8 @@ document.addEventListener("dragstart", e=>{
   const tab  = e.target.closest?.('[data-drag="page"]');
   const link = e.target.closest?.(".link");
 
+  // přesun sekce nebo podstránky blokuje zámek už na začátku; odkaz jde dál vytáhnout ven z aplikace
+  if((head || tab) && !guardEdit()){ e.preventDefault(); return; }
   if(head){
     drag = { kind:"section", pageId:head.dataset.p, sectionId:head.dataset.s };
     head.closest(".section").classList.add("dragging");
@@ -2131,6 +2348,7 @@ document.addEventListener("drop", e=>{
     const tab = t.closest?.(".tab");
     if(tab){
       e.preventDefault();
+      if(!guardEdit()) return;
       const to = pageById(tab.dataset.p);
       dropLink(to, defaultSection(to), null);
       return;
@@ -2138,6 +2356,7 @@ document.addEventListener("drop", e=>{
     const list = t.closest?.(".links");
     if(list){
       e.preventDefault();
+      if(!guardEdit()) return;
       const sec = list.closest(".section");
       const page = pageById(sec.dataset.p);
       const section = page.sections.find(s => s.id === sec.dataset.s);
@@ -2157,6 +2376,7 @@ document.addEventListener("drop", e=>{
     const sec = t.closest?.(".section");
     if(!sec || sec.dataset.p !== drag.pageId) return;
     e.preventDefault();
+    if(!guardEdit()) return;
     const page = pageById(drag.pageId);
     const from = page.sections.findIndex(s => s.id === drag.sectionId);
     let to = page.sections.findIndex(s => s.id === sec.dataset.s);
@@ -2172,6 +2392,7 @@ document.addEventListener("drop", e=>{
     const tab = t.closest?.(".tab");
     if(!tab) return;
     e.preventDefault();
+    if(!guardEdit()) return;
     const from = state.pages.findIndex(p => p.id === drag.pageId);
     let to = state.pages.findIndex(p => p.id === tab.dataset.p);
     const r = tab.getBoundingClientRect();
@@ -2223,19 +2444,20 @@ document.getElementById("addSection").onclick = ()=>actionAddSection();
 document.getElementById("addPage").onclick    = ()=>actionAddPage();
 
 document.getElementById("more").onclick = async ()=>{
+  const locked = !!lock;   // při zámku jsou akce měnící data neaktivní
   const r = await openForm({
     eyebrow:t("topbar.more"), title:t("menu.title"),
-    fields:[{ name:"what", label:t("menu.field"), type:"select", value:"rename",
+    fields:[{ name:"what", label:t("menu.field"), type:"select", value:locked ? "export" : "rename",
       options:[
-        { value:"paste",     label:t("menu.paste") },
-        { value:"bookmarks", label:t("menu.bookmarks") },
+        { value:"paste",     label:t("menu.paste"), disabled:locked },
+        { value:"bookmarks", label:t("menu.bookmarks"), disabled:locked },
         { value:"marklet",   label:t("menu.bookmarklet") },
-        { value:"rename",    label:t("menu.rename") },
-        { value:"delete",    label:t("menu.delete") },
+        { value:"rename",    label:t("menu.rename"), disabled:locked },
+        { value:"delete",    label:t("menu.delete"), disabled:locked },
         { value:"file",      label:t("menu.file") },
         { value:"detach",    label:t("menu.detach") },
         { value:"export",    label:t("menu.export") },
-        { value:"import",    label:t("menu.import") },
+        { value:"import",    label:t("menu.import"), disabled:locked },
         { value:"settings",  label:t("menu.settings") }
       ]}],
     submitLabel:t("menu.submit")
