@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "p1",
+      "name": "<img src=x onerror=alert('page')>",
+      "sections": [
+        {
+          "id": "s1",
+          "name": "<b onmouseover=alert('section')>Zlé odkazy</b>",
+          "inbox": true,
+          "links": [
+            { "id": "l1", "label": "javascript: alert", "url": "javascript:alert(document.domain)" },
+            { "id": "l2", "label": "javascript:// varianta", "url": "javascript://%0aalert(document.domain)" },
+            { "id": "l3", "label": "data: HTML", "url": "data:text/html,<script>alert(1)</script>" },
+            { "id": "l4", "label": "vbscript:", "url": "vbscript:msgbox(1)" },
+            { "id": "dup", "label": "Duplicitní id (první)", "url": "https://example.com" },
+            { "id": "dup", "label": "Duplicitní id (druhé)", "url": "https://example.org" },
+            { "id": "\"><img src=x onerror=alert('id')>", "label": "Zlé id odkazu", "url": "https://example.net" },
+            { "id": "l8", "label": "<script>alert('label')</script>", "url": "https://example.com/ok" }
+          ]
+        }
+      ]
+    }
+  ]
+}

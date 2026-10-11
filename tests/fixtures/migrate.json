@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "home",
+      "name": "Hlavní stránka",
+      "sections": [
+        {
+          "id": "s1",
+          "name": "Práce",
+          "links": [
+            {
+              "id": "l1",
+              "label": "Laravel",
+              "url": "https://example.com/laravel"
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "name": "Inbox",
+          "inbox": true,
+          "links": [
+            {
+              "id": "l2",
+              "label": "MDN",
+              "url": "https://example.org/mdn"
+            },
+            {
+              "id": "l8amdyqd",
+              "label": "Example",
+              "url": "https://example.com"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "name": "Druhá",
+      "sections": [
+        {
+          "id": "s3",
+          "name": "K rozšíření",
+          "links": []
+        }
+      ]
+    }
+  ]
+}
