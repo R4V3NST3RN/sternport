@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "home",
+      "name": "Home",
+      "sections": [
+        {
+          "id": "home-unsorted",
+          "name": "Unsorted",
+          "inbox": true,
+          "links": [
+            { "id": "h1", "label": "Example Domain", "url": "https://example.com/" },
+            { "id": "h2", "label": "Reading list", "url": "https://example.org/reading" }
+          ]
+        },
+        {
+          "id": "home-daily",
+          "name": "Daily",
+          "links": [
+            { "id": "h3", "label": "Mail", "url": "https://example.net/mail" },
+            { "id": "h4", "label": "Calendar", "url": "https://example.com/calendar" },
+            { "id": "h5", "label": "News", "url": "https://example.org/news" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dev",
+      "name": "Dev",
+      "sections": [
+        {
+          "id": "dev-unsorted",
+          "name": "Unsorted",
+          "inbox": true,
+          "links": [
+            { "id": "d1", "label": "Snippets", "url": "https://example.net/snippets" }
+          ]
+        },
+        {
+          "id": "dev-docs",
+          "name": "Docs",
+          "links": [
+            { "id": "d2", "label": "API reference", "url": "https://example.com/docs/api" },
+            { "id": "d3", "label": "Style guide", "url": "https://example.org/docs/style" },
+            { "id": "d4", "label": "Changelog", "url": "https://example.net/docs/changelog" }
+          ]
+        }
+      ]
+    }
+  ]
+}
