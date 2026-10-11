@@ -181,6 +181,10 @@ main{padding:18px 20px 90px}
 .link .label{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px}
 .link .host{margin-left:auto; font-family:var(--font-mono); font-size:10px; color:var(--muted);
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:38%}
+/* odkaz s nepovoleným schématem — vykreslí se, ale nejde otevřít */
+.link a.blocked, .result.blocked{cursor:not-allowed}
+.blocked-tag{font-family:var(--font-mono); font-size:10px; color:var(--danger); white-space:nowrap}
+.link .blocked-tag{margin-left:auto}
 .fav{
   flex:0 0 auto; width:18px; height:18px; border-radius:5px;
   display:grid; place-items:center; font-size:10px; font-weight:700;
@@ -370,11 +374,22 @@ async function askPermission(h){
 }
 
 /* --- čtení a zápis --- */
-async function readFile(){
-  const file = await handle.getFile();
-  lastMod = file.lastModified;
-  const text = (await file.text()).trim();
-  return text ? JSON.parse(text) : null;
+/**
+ * Přečte a vyhodnotí datový soubor, globální stav nemění.
+ * Vrací {kind:"empty"} | {kind:"ok", data, notes} | {kind:"invalid", reason},
+ * vždy s lastModified. Do souboru, který skončil jako invalid, se nezapisuje.
+ */
+async function readDataFile(h){
+  const file = await h.getFile();
+  const lastModified = file.lastModified;
+  const text = await file.text();
+  if(!text.trim()) return { kind:"empty", lastModified };
+  let raw;
+  try{ raw = JSON.parse(text); }
+  catch(err){ return { kind:"invalid", reason:"soubor není platný JSON", lastModified }; }
+  const r = normalizeData(raw);
+  return r.ok ? { kind:"ok", data:r.data, notes:r.notes, lastModified }
+              : { kind:"invalid", reason:r.reason, lastModified };
 }
 async function writeFile(){
   const w = await handle.createWritable();
@@ -410,14 +425,19 @@ async function pickFile(create){
     const h = create
       ? await window.showSaveFilePicker({ suggestedName:"sternport.json", types:FILE_TYPES })
       : (await window.showOpenFilePicker({ types:FILE_TYPES, multiple:false }))[0];
+    const r = await readDataFile(h);      // nejdřív vyhodnotit, teprve pak připojit
+    if(r.kind === "invalid"){
+      toast(`Soubor ${h.name} nejde použít — ${r.reason}. Zůstal beze změny.`);
+      return;
+    }
     handle = h;
     await handleStore(h);
 
-    const data = await readFile();
-    if(data && Array.isArray(data.pages) && data.pages.length){
-      state = data;                       // obsah souboru má přednost
+    if(r.kind === "ok"){
+      state = r.data;                     // obsah souboru má přednost
       activePageId = homePage().id;
-      toast(`Načteno ze souboru ${h.name}`);
+      lastMod = r.lastModified;
+      toast(`Načteno ze souboru ${h.name}${notesText(r.notes, " · opraveno — ")}`);
     }else{
       await writeFile();                  // prázdný nebo nový soubor — založíme obsah
       toast(`Založeno v ${h.name}`);
@@ -495,10 +515,21 @@ async function initStorage(){
     return;
   }
   if(await hasPermission(stored)){
-    handle = stored;
     try{
-      const data = await readFile();
-      if(data && Array.isArray(data.pages) && data.pages.length) state = data;
+      const r = await readDataFile(stored);
+      if(r.kind === "invalid"){
+        await handleForget();             // do nečitelného souboru se nezapisuje
+        setChip("Čtení selhalo", true);
+        bannerConnect(`Soubor ${stored.name} nejde použít — ${r.reason}. Odpojeno, nic se nezapisuje.`);
+        return;
+      }
+      handle = stored;
+      lastMod = r.lastModified;
+      if(r.kind === "ok"){
+        state = r.data;
+        const fixed = notesText(r.notes, "Soubor načten s opravami — ");
+        if(fixed) toast(fixed);
+      }
       setChip(stored.name);
       banner("");
     }catch(err){
@@ -512,10 +543,19 @@ async function initStorage(){
     setChip("Čeká na potvrzení", true);
     document.getElementById("connectBtn").onclick = async ()=>{
       if(await askPermission(stored)){
+        const r = await readDataFile(stored);
+        if(r.kind === "invalid"){
+          await handleForget();
+          setChip("Čtení selhalo", true);
+          bannerConnect(`Soubor ${stored.name} nejde použít — ${r.reason}. Odpojeno, nic se nezapisuje.`);
+          return;
+        }
         handle = stored;
-        const data = await readFile();
-        if(data && Array.isArray(data.pages) && data.pages.length){ state = data; activePageId = homePage().id; }
+        lastMod = r.lastModified;
+        if(r.kind === "ok"){ state = r.data; activePageId = homePage().id; }
         banner(""); setChip(stored.name); render();
+        const fixed = r.kind === "ok" && notesText(r.notes, "Soubor načten s opravami — ");
+        if(fixed) toast(fixed);
       }else{
         connectDialog();
       }
@@ -526,32 +566,122 @@ async function initStorage(){
 /* --- soubor mohl změnit git, editor nebo druhé okno --- */
 window.addEventListener("focus", async ()=>{
   if(!handle || writing) return;
+  const h = handle;
   try{
-    const file = await handle.getFile();
+    const file = await h.getFile();
     if(file.lastModified > lastMod + 50){
-      const text = (await file.text()).trim();
-      const data = text ? JSON.parse(text) : null;
-      if(data && Array.isArray(data.pages)){
-        state = data;
+      const r = await readDataFile(h);
+      if(r.kind === "ok"){
+        state = r.data;
         if(!pageById(activePageId)) activePageId = homePage().id;
-        lastMod = file.lastModified;
+        lastMod = r.lastModified;
         render();
-        toast("Soubor se změnil zvenčí — načteno znovu");
+        toast(`Soubor se změnil zvenčí — načteno znovu${notesText(r.notes, " · opraveno — ")}`);
+      }else if(r.kind === "invalid"){
+        handle = null;                    // do nečitelného souboru se nezapisuje
+        clearTimeout(saveTimer);
+        setChip("Zápis pozastaven", true);
+        bannerConnect(`Soubor se změnil a nejde přečíst, zápis je pozastavený — ${r.reason}.`);
       }
     }
-  }catch(err){ /* soubor je zrovna nedostupný, zkusíme příště */ }
+  }catch(err){
+    setChip("Čtení selhalo", true);
+    toast("Soubor se nepodařilo přečíst — zkusím to znovu při návratu do okna");
+  }
 });
 
 /* ==============================================================
    DATA
    ============================================================== */
-const DEFAULT_SECTION = "K rozšíření";
+/* === PURE: data === */
+/* Bez DOM a bez globálního stavu — blok se dá vyříznout a testovat samostatně. */
+const DEFAULT_SECTION = "K rozšíření";   // popisek nové výchozí sekce; výchozí je ta s inbox:true
 const uid = () => Math.random().toString(36).slice(2,10);
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const BLOCKED_PROTOCOLS = new Set(["javascript:","data:","vbscript:","blob:"]);
+
+/** Rozhoduje parser URL, ne regex: nepřečtená adresa nebo nebezpečné schéma → false. */
+function isAllowedUrl(str){
+  if(typeof str !== "string") return false;
+  let url;
+  try{ url = new URL(str); }catch(e){ return false; }
+  return !BLOCKED_PROTOCOLS.has(url.protocol);
+}
+
+/** Doplní https:// k holé adrese; nepovolenou adresu vrátí jako null. */
+function normalizeUrl(raw){
+  const v = String(raw||"").trim();
+  if(!v) return null;
+  const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(v) || v.startsWith("mailto:") ? v : "https://" + v;
+  return isAllowedUrl(url) ? url : null;
+}
+
+/** Jediná cesta, kudy se adresa odkazu dostane do href nebo window.open. */
+const safeHref = url => isAllowedUrl(url) ? url : null;
+
+/**
+ * Ověří načtený JSON proti kontraktu verze 1 a poskládá z něj nový objekt.
+ * Vrací {ok:true, data, notes} | {ok:false, reason}; notes = počty oprav.
+ */
+function normalizeData(raw){
+  const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
+  if(!isObj(raw)) return { ok:false, reason:"soubor neobsahuje data SternPortu" };
+  if(typeof raw.version === "number" && raw.version !== 1)
+    return { ok:false, reason:"soubor je z jiné verze SternPortu" };
+  if(raw.version !== 1 || !Array.isArray(raw.pages))
+    return { ok:false, reason:"soubor neobsahuje data SternPortu" };
+  if(!raw.pages.length) return { ok:false, reason:"soubor neobsahuje žádnou podstránku" };
+
+  const notes = { ids:0, names:0, dropped:0, inbox:0 };
+  const seen = new Set();
+  const text = v => typeof v === "string" && v.trim() ? v : null;
+  const fixId = v => {
+    if(typeof v === "string" && ID_RE.test(v) && !seen.has(v)){ seen.add(v); return v; }
+    let id;
+    do{ id = uid(); }while(!ID_RE.test(id) || seen.has(id));
+    seen.add(id); notes.ids++;
+    return id;
+  };
+  const fixName = v => {
+    const t = text(v);
+    if(t === null){ notes.names++; return "Bez názvu"; }
+    return t;
+  };
+
+  const pages = [];
+  for(const p of raw.pages){
+    if(!isObj(p)){ notes.dropped++; continue; }
+    const rawSections = (Array.isArray(p.sections) ? p.sections : []).filter(s =>
+      isObj(s) || (notes.dropped++, false));
+    // příznak smí mít jen první sekce; bez příznaku migruje první sekce „K rozšíření“
+    let inboxAt = rawSections.findIndex(s => s.inbox === true);
+    if(inboxAt < 0) inboxAt = rawSections.findIndex(s => s.name === DEFAULT_SECTION);
+    notes.inbox += rawSections.filter((s,i) => s.inbox === true && i !== inboxAt).length;
+
+    const page = { id:fixId(p.id), name:fixName(p.name), sections:[] };
+    rawSections.forEach((s, i)=>{
+      const section = { id:fixId(s.id), name:fixName(s.name) };
+      if(i === inboxAt) section.inbox = true;
+      section.links = [];
+      for(const l of Array.isArray(s.links) ? s.links : []){
+        if(!isObj(l) || typeof l.url !== "string"){ notes.dropped++; continue; }
+        let label = text(l.label);
+        if(label === null){ notes.names++; label = text(l.url) ?? "Bez názvu"; }
+        section.links.push({ id:fixId(l.id), label, url:l.url });
+      }
+      page.sections.push(section);
+    });
+    pages.push(page);
+  }
+  if(!pages.length) return { ok:false, reason:"soubor neobsahuje žádnou podstránku" };
+  return { ok:true, data:{ version:1, pages }, notes };
+}
+/* === END PURE === */
 
 function blankState(){
   return {
     version:1,
-    pages:[{ id:uid(), name:"Hlavní stránka", sections:[{ id:uid(), name:DEFAULT_SECTION, links:[] }] }]
+    pages:[{ id:uid(), name:"Hlavní stránka", sections:[{ id:uid(), name:DEFAULT_SECTION, inbox:true, links:[] }] }]
   };
 }
 
@@ -565,23 +695,20 @@ const homePage   = () => state.pages[0];
 const activePage = () => state.pages.find(p => p.id === activePageId) || homePage();
 const pageById   = id => state.pages.find(p => p.id === id);
 
-/** Najde nebo vytvoří sekci "K rozšíření" — záchytný bod pro odkazy bez zařazení. */
+/** Najde nebo vytvoří výchozí sekci (inbox:true) — záchytný bod pro odkazy bez zařazení. */
 function defaultSection(page){
-  let s = page.sections.find(x => x.name === DEFAULT_SECTION);
-  if(!s){ s = { id:uid(), name:DEFAULT_SECTION, links:[] }; page.sections.unshift(s); }
+  let s = page.sections.find(x => x.inbox);
+  if(!s){ s = { id:uid(), name:DEFAULT_SECTION, inbox:true, links:[] }; page.sections.unshift(s); }
   return s;
 }
+/** Popisek výchozí sekce stránky pro výběry „nezařazeno“. */
+const inboxName = page => (page.sections.find(x => x.inbox) || { name:DEFAULT_SECTION }).name;
 
 /* ==============================================================
    POMOCNÉ FUNKCE
    ============================================================== */
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-function normalizeUrl(raw){
-  const v = String(raw||"").trim();
-  if(!v) return "";
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(v) || v.startsWith("mailto:") ? v : "https://" + v;
-}
 function hostOf(url){
   try{ return new URL(normalizeUrl(url)).hostname.replace(/^www\./,""); }
   catch(e){ return ""; }
@@ -602,6 +729,22 @@ function toast(msg){
   toast._t = setTimeout(()=>t.classList.remove("show"), 2200);
 }
 
+/** Souhrn oprav z normalizeData pro toast; bez oprav vrací "". */
+function notesText(notes, prefix){
+  const parts = [];
+  if(notes.ids)     parts.push(`nová id: ${notes.ids}`);
+  if(notes.names)   parts.push(`doplněné názvy: ${notes.names}`);
+  if(notes.dropped) parts.push(`vynechané položky: ${notes.dropped}`);
+  if(notes.inbox)   parts.push(`zrušené příznaky výchozí sekce: ${notes.inbox}`);
+  return parts.length ? prefix + parts.join(", ") : "";
+}
+
+/** Kontrola pole Adresa v dialogu odkazu; null = v pořádku. */
+function urlError(out){
+  if(!out.url) return "Adresa je povinná";
+  return normalizeUrl(out.url) ? null : "Nepovolená adresa — použij např. https://…";
+}
+
 /* ==============================================================
    DIALOG — jeden prvek, obsah se staví podle potřeby
    ============================================================== */
@@ -609,26 +752,27 @@ const dlg = document.getElementById("dlg");
 
 /**
  * fields: [{name, label, type:"text|url|select|textarea", value, options:[{value,label}], hint, required}]
+ * validate(out) → text chyby, nebo null; s chybou dialog zůstane otevřený.
  * Vrací Promise s objektem hodnot, nebo null při zrušení.
  */
-function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false }){
+function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false, validate=null }){
   return new Promise(resolve=>{
     const body = fields.map(f=>{
       if(f.type === "select"){
         const opts = f.options.map(o =>
           `<option value="${esc(o.value)}"${o.value===f.value?" selected":""}>${esc(o.label)}</option>`).join("");
-        return `<label><span>${esc(f.label)}</span><select name="${f.name}">${opts}</select>${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
+        return `<label><span>${esc(f.label)}</span><select name="${esc(f.name)}">${opts}</select>${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
       }
       if(f.type === "textarea"){
-        return `<label><span>${esc(f.label)}</span><textarea name="${f.name}" spellcheck="false">${esc(f.value||"")}</textarea>${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
+        return `<label><span>${esc(f.label)}</span><textarea name="${esc(f.name)}" spellcheck="false">${esc(f.value||"")}</textarea>${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
       }
       if(f.type === "file"){
         return `<label><span>${esc(f.label)}</span>
-          <input type="file" name="${f.name}" accept="${esc(f.accept||"")}" style="padding:8px 0">
+          <input type="file" name="${esc(f.name)}" accept="${esc(f.accept||"")}" style="padding:8px 0">
           ${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
       }
       return `<label><span>${esc(f.label)}</span>
-        <input type="text" name="${f.name}" value="${esc(f.value||"")}" placeholder="${esc(f.placeholder||"")}" autocomplete="off" spellcheck="false">
+        <input type="text" name="${esc(f.name)}" value="${esc(f.value||"")}" placeholder="${esc(f.placeholder||"")}" autocomplete="off" spellcheck="false">
         ${f.hint?`<em class="hint">${esc(f.hint)}</em>`:""}</label>`;
     }).join("");
 
@@ -636,6 +780,7 @@ function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false 
       <div class="dlg-head"><div class="eyebrow">${esc(eyebrow||"")}</div><h3>${esc(title)}</h3></div>
       <form class="dlg" method="dialog">
         ${body}
+        <p class="hint" data-error hidden style="margin:0;color:var(--danger)"></p>
         <div class="dlg-foot">
           <button type="button" class="btn ghost" data-cancel>Zrušit</button>
           <button type="submit" class="btn primary">${esc(submitLabel)}</button>
@@ -657,6 +802,13 @@ function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false 
         }else{
           out[f.name] = (el?.value || "").trim();
         }
+      }
+      const error = validate && validate(out);
+      if(error){
+        const errEl = form.querySelector("[data-error]");
+        errEl.textContent = error;
+        errEl.hidden = false;
+        return;
       }
       dlg.close(); resolve(out);
     };
@@ -696,7 +848,7 @@ async function actionAddPage(){
   });
   if(!r) return;
   const name = r.name || "Bez názvu";
-  const page = { id:uid(), name, sections:[{ id:uid(), name:DEFAULT_SECTION, links:[] }] };
+  const page = { id:uid(), name, sections:[{ id:uid(), name:DEFAULT_SECTION, inbox:true, links:[] }] };
   state.pages.push(page);
   activePageId = page.id;
   save(); render();
@@ -726,7 +878,7 @@ async function actionAddSection(){
 /** Přidání odkazu s kaskádou: nevybraná stránka → hlavní, nevybraná sekce → „K rozšíření“. */
 async function actionAddLink(presetPageId, presetSectionId){
   const pid = presetPageId || activePage().id;
-  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${DEFAULT_SECTION}) —` }];
+  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${inboxName(pageById(pid) || homePage())}) —` }];
   const collect = p => p.sections.map(s => ({ value:`${p.id}:${s.id}`, label:s.name }));
   state.pages.forEach(p => sectionOptions.push(...collect(p).map(o => ({
     value:o.value, label: p.id===pid ? o.label : `${p.name} › ${o.label}`
@@ -744,10 +896,10 @@ async function actionAddLink(presetPageId, presetSectionId){
         options:sectionOptions,
         hint:"Bez výběru spadne odkaz do sekce „K rozšíření“ zvolené stránky." }
     ],
-    submitLabel:"Vytvořit tlačítko"
+    submitLabel:"Vytvořit tlačítko",
+    validate:urlError
   });
   if(!r) return;
-  if(!r.url){ toast("Adresa je povinná"); return; }
 
   let page = pageById(r.page) || homePage();
   let section = null;
@@ -784,7 +936,8 @@ async function editLink(pageId, sectionId, linkId){
       { name:"url", label:"Adresa", value:link.url },
       { name:"target", label:"Umístění", type:"select", value:`${pageId}:${sectionId}`, options:opts,
         hint:"Změnou umístění odkaz přesuneš." }
-    ]
+    ],
+    validate:urlError
   });
   if(!r) return;
 
@@ -885,15 +1038,18 @@ async function importData(){
     submitLabel:"Nahradit obsah"
   });
   if(!r || !r.json) return;
+  let parsed;
   try{
-    const parsed = JSON.parse(r.json);
-    if(!parsed.pages || !Array.isArray(parsed.pages)) throw new Error("chybí pages");
-    state = parsed;
-    activePageId = homePage().id;
-    save(); render(); toast("Data nahrána");
+    parsed = JSON.parse(r.json);
   }catch(err){
     toast("Nešlo přečíst — zkontroluj JSON");
+    return;
   }
+  const n = normalizeData(parsed);
+  if(!n.ok){ toast(`Nešlo nahrát — ${n.reason}`); return; }
+  state = n.data;
+  activePageId = homePage().id;
+  save(); render(); toast(`Data nahrána${notesText(n.notes, " · opraveno — ")}`);
 }
 
 /* ==============================================================
@@ -986,26 +1142,27 @@ async function importBookmarks(){
   if(!items.length){ toast("Žádné záložky jsem v souboru nenašel"); return; }
 
   const target = activePage();
-  let added = 0;
+  let added = 0, blocked = 0;
   items.forEach(it=>{
     const path = trimRoot(it.path);
     let page, sectionName;
     if(r.mode === "pages"){
       page = path.length ? ensurePage(path[0]) : target;
-      sectionName = path.slice(1).join(" / ") || DEFAULT_SECTION;
+      sectionName = path.slice(1).join(" / ");
     }else{
       page = target;
-      sectionName = path.join(" / ") || DEFAULT_SECTION;
+      sectionName = path.join(" / ");
     }
     const url = normalizeUrl(it.url);
-    const section = ensureSection(page, sectionName);
+    if(!url){ blocked++; return; }                       // nepovolená adresa
+    const section = sectionName ? ensureSection(page, sectionName) : defaultSection(page);
     if(section.links.some(l => l.url === url)) return;   // duplicity přeskakuji
     section.links.push({ id:uid(), label:it.label || labelFromUrl(url), url });
     added++;
   });
 
   save(); render();
-  toast(`Naimportováno ${added} odkazů z ${items.length} záložek`);
+  toast(`Naimportováno ${added} odkazů z ${items.length} záložek${blocked ? `, nepovolené adresy přeskočeny: ${blocked}` : ""}`);
 }
 
 /* ==============================================================
@@ -1026,7 +1183,7 @@ async function showBookmarklet(){
   });
 }
 
-/** Přečte řádky ve tvaru „Název | URL“ nebo holé adresy. */
+/** Přečte řádky ve tvaru „Název | URL“ nebo holé adresy; nepovolená adresa má url null. */
 function parseQuickLines(text){
   return String(text||"").split(/\r?\n/).map(line=>{
     const raw = line.trim();
@@ -1046,7 +1203,7 @@ async function quickPaste(){
   let clip = "";
   try{ clip = await navigator.clipboard.readText(); }catch(err){ clip = ""; }
 
-  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${DEFAULT_SECTION}) —` }];
+  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${inboxName(activePage())}) —` }];
   state.pages.forEach(p => p.sections.forEach(s =>
     sectionOptions.push({ value:`${p.id}:${s.id}`, label:`${p.name} › ${s.name}` })));
 
@@ -1064,8 +1221,11 @@ async function quickPaste(){
   });
   if(!r) return;
 
-  const items = parseQuickLines(r.text);
-  if(!items.length){ toast("Nenašel jsem žádnou adresu"); return; }
+  const parsed = parseQuickLines(r.text);
+  const items = parsed.filter(it => it.url);
+  const blocked = parsed.length - items.length;            // nepovolené adresy se přeskočí
+  const skipped = blocked ? `, nepovolené adresy přeskočeny: ${blocked}` : "";
+  if(!items.length){ toast(`Nenašel jsem žádnou adresu${skipped}`); return; }
 
   let page = pageById(r.page) || homePage(), section = null;
   if(r.section){
@@ -1079,7 +1239,7 @@ async function quickPaste(){
   items.forEach(it => section.links.push({ id:uid(), label:it.label || labelFromUrl(it.url), url:it.url }));
   activePageId = page.id;
   save(); render();
-  toast(`Vloženo ${items.length} do „${section.name}“`);
+  toast(`Vloženo ${items.length} do „${section.name}“${skipped}`);
 }
 
 /* ==============================================================
@@ -1094,17 +1254,27 @@ function faviconHtml(url, label){
          onload="this.previousElementSibling.remove()" onerror="this.remove()">`;
 }
 
+const BLOCKED_TAG = `<span class="blocked-tag">nepovolená adresa</span>`;
+
+/** Atributy odkazu: s povolenou adresou href, jinak neklikatelný a označený. */
+function hrefAttrs(url){
+  const href = safeHref(url);
+  return href ? `href="${esc(href)}" target="_blank" rel="noopener noreferrer"`
+              : `aria-disabled="true" title="Nepovolená adresa: ${esc(url)}"`;
+}
+
 function linkHtml(pageId, sectionId, link){
   const h = hostOf(link.url);
-  return `<li class="link" draggable="true" data-p="${pageId}" data-s="${sectionId}" data-l="${link.id}">
-    <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer" draggable="false">
+  const blocked = !safeHref(link.url);
+  return `<li class="link" draggable="true" data-p="${esc(pageId)}" data-s="${esc(sectionId)}" data-l="${esc(link.id)}">
+    <a ${hrefAttrs(link.url)}${blocked?` class="blocked"`:""} draggable="false">
       ${faviconHtml(link.url, link.label)}
       <span class="label">${esc(link.label)}</span>
-      ${h?`<span class="host">${esc(h)}</span>`:""}
+      ${blocked ? BLOCKED_TAG : h?`<span class="host">${esc(h)}</span>`:""}
     </a>
     <div class="row-actions">
-      <button class="mini" title="Upravit" data-act="edit-link" data-p="${pageId}" data-s="${sectionId}" data-l="${link.id}">✎</button>
-      <button class="mini del" title="Smazat" data-act="del-link" data-p="${pageId}" data-s="${sectionId}" data-l="${link.id}">✕</button>
+      <button class="mini" title="Upravit" data-act="edit-link" data-p="${esc(pageId)}" data-s="${esc(sectionId)}" data-l="${esc(link.id)}">✎</button>
+      <button class="mini del" title="Smazat" data-act="del-link" data-p="${esc(pageId)}" data-s="${esc(sectionId)}" data-l="${esc(link.id)}">✕</button>
     </div>
   </li>`;
 }
@@ -1115,21 +1285,21 @@ function sectionHtml(page, section){
   const visible = isOpen ? section.links : section.links.slice(0, PREVIEW);
   const rest = total - visible.length;
 
-  return `<article class="section${section.name===DEFAULT_SECTION?" is-default":""}" data-p="${page.id}" data-s="${section.id}">
-    <div class="section-head" draggable="true" data-drag="section" data-p="${page.id}" data-s="${section.id}">
+  return `<article class="section${section.inbox?" is-default":""}" data-p="${esc(page.id)}" data-s="${esc(section.id)}">
+    <div class="section-head" draggable="true" data-drag="section" data-p="${esc(page.id)}" data-s="${esc(section.id)}">
       <span class="handle" title="Přetáhni pro změnu pořadí">⠿</span>
       <h2 title="${esc(section.name)}">${esc(section.name)}</h2>
       <span class="count">${total}</span>
-      <button class="mini" title="Přidat odkaz do sekce" data-act="add-here" data-p="${page.id}" data-s="${section.id}">+</button>
-      <button class="mini" title="Přejmenovat" data-act="ren-sec" data-p="${page.id}" data-s="${section.id}">✎</button>
-      <button class="mini del" title="Smazat sekci" data-act="del-sec" data-p="${page.id}" data-s="${section.id}">✕</button>
+      <button class="mini" title="Přidat odkaz do sekce" data-act="add-here" data-p="${esc(page.id)}" data-s="${esc(section.id)}">+</button>
+      <button class="mini" title="Přejmenovat" data-act="ren-sec" data-p="${esc(page.id)}" data-s="${esc(section.id)}">✎</button>
+      <button class="mini del" title="Smazat sekci" data-act="del-sec" data-p="${esc(page.id)}" data-s="${esc(section.id)}">✕</button>
     </div>
     <ul class="links">
       ${total ? visible.map(l => linkHtml(page.id, section.id, l)).join("")
               : `<li class="empty-slot">Zatím prázdné. Přidej první odkaz tlačítkem +.</li>`}
     </ul>
     ${(rest > 0 || isOpen) ? `<div class="section-foot">
-      <button class="expand" data-act="toggle" data-s="${section.id}">
+      <button class="expand" data-act="toggle" data-s="${esc(section.id)}">
         ${isOpen ? "▲ Sbalit" : `▼ Rozbalit (+${rest})`}
       </button></div>` : ""}
   </article>`;
@@ -1139,7 +1309,7 @@ function renderPages(){
   const nav = document.getElementById("pages");
   nav.innerHTML = state.pages.map(p=>{
     const n = p.sections.reduce((a,s)=>a+s.links.length,0);
-    return `<button class="tab" draggable="true" data-drag="page" data-act="go" data-p="${p.id}" aria-current="${p.id===activePage().id}">
+    return `<button class="tab" draggable="true" data-drag="page" data-act="go" data-p="${esc(p.id)}" aria-current="${p.id===activePage().id}">
       ${esc(p.name)}<span class="n">${n}</span></button>`;
   }).join("");
 }
@@ -1181,9 +1351,9 @@ function renderResults(){
   }
   const hi = t => esc(t).replace(new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"), "<mark>$1</mark>");
   view.innerHTML = `<div class="results">${hits.map(({p,s,l},i)=>`
-    <a class="result${i===0?" hit":""}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">
+    <a class="result${i===0?" hit":""}${safeHref(l.url)?"":" blocked"}" ${hrefAttrs(l.url)}>
       ${faviconHtml(l.url, l.label)}
-      <span class="label">${hi(l.label)}</span>
+      <span class="label">${hi(l.label)}</span>${safeHref(l.url)?"":BLOCKED_TAG}
       <span class="where">${esc(p.name)} › ${esc(s.name)}</span>
     </a>`).join("")}</div>`;
 }
@@ -1402,7 +1572,8 @@ qEl.addEventListener("input", ()=>{ query = qEl.value; render(); });
 qEl.addEventListener("keydown", e=>{
   if(e.key === "Enter"){
     const first = document.querySelector(".result");
-    if(first) window.open(first.href, "_blank", "noopener");
+    const href = first && safeHref(first.getAttribute("href"));   // neklikatelný výsledek se neotevře
+    if(href) window.open(href, "_blank", "noopener");
   }
   if(e.key === "Escape"){ qEl.value=""; query=""; render(); qEl.blur(); }
 });
