@@ -143,13 +143,14 @@ Export them first – Chrome: Bookmark manager → ⋮ → Export bookmarks; Fir
 - **Two windows with the same file** aren't coordinated. Use one window at a time.
 - **An outside change while a form is open:** the outside change wins and the edit in the form is lost.
 - **No undo.** Back up by exporting, or keep the file in git.
-- **Drag and drop is mouse-only**; from the keyboard, change the order with the Position field in the edit dialogs.
+- Drag and drop is mouse-only; from the keyboard, change the order of sections and pages with the Position field in their edit dialogs.
 - **Create new over an existing file** empties it (see The data file).
 
 ## Development
 
 - The whole app is `index.html` – no build step, no dependencies.
 - Tests: `node --test` from the repo root (Node 20+). They cover the pure functions (data and URL validation, settings, plurals), the translation dictionary, search highlighting and the sample data in `tests/fixtures/`.
+- Manual checklist for Chrome (file access, permissions, UI): [tests/MANUAL.md](tests/MANUAL.md).
 
 ## License
 

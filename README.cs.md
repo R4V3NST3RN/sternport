@@ -143,13 +143,14 @@ Záložky nejdřív exportujte – Chrome: Správce záložek → ⋮ → Export
 - **Dvě okna se stejným souborem** se nekoordinují. Používejte jedno okno.
 - **Změna souboru zvenčí při otevřeném formuláři:** změna zvenčí má přednost a úprava z formuláře se ztratí.
 - **Chybí Zpět (Undo).** Zálohujte exportem, nebo mějte soubor v gitu.
-- **Přetahování jen myší**; z klávesnice změňte pořadí polem Position (Pozice) v dialozích úprav.
+- Přetahování funguje jen myší; z klávesnice změňte pořadí sekcí a podstránek polem Position (Pozice) v jejich dialozích úprav.
 - **Create new (Založit nový) nad existujícím souborem** ho vyprázdní (viz Datový soubor).
 
 ## Vývoj
 
 - Celá aplikace je v `index.html` – bez sestavování a bez závislostí.
 - Testy: `node --test` z kořene repa (Node 20+). Pokrývají čisté funkce (kontrola dat a adres, nastavení, plurály), slovník překladů, zvýrazňování v hledání a ukázková data v `tests/fixtures/`.
+- Ruční checklist pro Chrome (přístup k souboru, oprávnění, UI): [tests/MANUAL.md](tests/MANUAL.md) – je v angličtině.
 
 ## Licence
 
