@@ -338,6 +338,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent)}
    ============================================================== */
 const FS_OK = typeof window.showSaveFilePicker === "function";
 const FILE_TYPES = [{ description:"SternPort (JSON)", accept:{ "application/json":[".json"] } }];
+const TOAST_MS = 2200;         // běžná hláška
+const TOAST_ERROR_MS = 7000;   // chybová hláška — čas na přečtení důvodu
 
 let handle = null;         // odkaz na datový soubor
 let lastMod = 0;           // čas poslední známé verze na disku
@@ -402,7 +404,7 @@ async function saveSettings(s){
     await idbOp(IDB_SETTINGS, "readwrite", st => st.put(settings, IDB_SETTINGS_KEY));
     return true;
   }catch(err){
-    toast(t("toast.settingsSaveFailed"));
+    toast(t("toast.settingsSaveFailed"), { error:true });
     return false;
   }
 }
@@ -455,7 +457,7 @@ async function flush(){
     setChip("chip.fileName", false, { name:handle.name });
   }catch(err){
     setChip("chip.writeFailed", true);
-    toast(t("toast.writeFailed"));
+    toast(t("toast.writeFailed"), { error:true });
   }finally{
     writing = false;
     if(pending){ pending = false; flush(); }
@@ -470,7 +472,7 @@ async function pickFile(create){
       : (await window.showOpenFilePicker({ types:FILE_TYPES, multiple:false }))[0];
     const r = await readDataFile(h);      // nejdřív vyhodnotit, teprve pak připojit
     if(r.kind === "invalid"){
-      toast(t("toast.fileUnusable", { name:h.name, reason:tref("reason." + r.reason) }));
+      toast(t("toast.fileUnusable", { name:h.name, reason:tref("reason." + r.reason) }), { error:true });
       return;
     }
     handle = h;
@@ -489,7 +491,7 @@ async function pickFile(create){
     setChip("chip.fileName", false, { name:h.name });
     render();
   }catch(err){
-    if(err && err.name !== "AbortError") toast(t("toast.openFailed"));
+    if(err && err.name !== "AbortError") toast(t("toast.openFailed"), { error:true });
   }
 }
 
@@ -613,23 +615,43 @@ async function initStorage(){
     }
   }else{
     // oprávnění se po restartu prohlížeče ztrácí, obnovit ho smí jen klik
+    let reconnecting = false;
     const reconnect = async ()=>{
-      if(await askPermission(stored)){
-        const r = await readDataFile(stored);
-        if(r.kind === "invalid"){
-          await handleForget();
-          setChip("chip.readFailed", true);
-          bannerConnect("banner.fileUnusable", { name:stored.name, reason:tref("reason." + r.reason) });
-          return;
+      if(reconnecting) return;           // dvojklik během běžícího pokusu se ignoruje
+      reconnecting = true;
+      // requestPermission musí být první await — jinak Chrome ztratí aktivaci uživatele
+      try{
+        if(await askPermission(stored)){
+          let r;
+          try{ r = await readDataFile(stored); }
+          catch(err){
+            // soubor mezitím zmizel (přejmenovaný, smazaný) — jako neplatný, ne „zkus znovu“
+            if(err && err.name === "NotFoundError") r = { kind:"invalid", reason:"notFound" };
+            else throw err;
+          }
+          if(r.kind === "invalid"){
+            await handleForget();
+            setChip("chip.readFailed", true);
+            bannerConnect("banner.fileUnusable", { name:stored.name, reason:tref("reason." + r.reason) });
+            return;
+          }
+          handle = stored;
+          lastMod = r.lastModified;
+          if(r.kind === "ok"){ state = r.data; activePageId = homePage().id; }
+          banner(null); setChip("chip.fileName", false, { name:stored.name }); render();
+          const fixed = r.kind === "ok" && notesText(r.notes);
+          if(fixed) toast(t("notes.loaded", { list:fixed }));
+        }else{
+          connectDialog();
         }
-        handle = stored;
-        lastMod = r.lastModified;
-        if(r.kind === "ok"){ state = r.data; activePageId = homePage().id; }
-        banner(null); setChip("chip.fileName", false, { name:stored.name }); render();
-        const fixed = r.kind === "ok" && notesText(r.notes);
-        if(fixed) toast(t("notes.loaded", { list:fixed }));
-      }else{
-        connectDialog();
+      }catch(err){
+        // proužek zůstane a jde to zkusit znovu; soubor se nepřipojí, takže se do něj nezapisuje
+        if(handle === stored) handle = null;
+        setChip("chip.awaitingPermission", true);
+        bannerConnect("banner.awaitingPermission", { name:stored.name }, reconnect);
+        toast(t("toast.reconnectFailed"), { error:true });
+      }finally{
+        reconnecting = false;
       }
     };
     bannerConnect("banner.awaitingPermission", { name:stored.name }, reconnect);
@@ -660,7 +682,7 @@ window.addEventListener("focus", async ()=>{
     }
   }catch(err){
     setChip("chip.readFailed", true);
-    toast(t("toast.readFailedRetry"));
+    toast(t("toast.readFailedRetry"), { error:true });
   }
 });
 
@@ -817,6 +839,7 @@ const I18N = {
     "reason.notSternport": "the file doesn't contain SternPort data",
     "reason.otherVersion": "the file is from a different version of SternPort",
     "reason.noPages": "the file contains no pages",
+    "reason.notFound": "the file no longer exists (moved, renamed or deleted)",
 
     "notes.suffix": " · fixed — {list}",
     "notes.loaded": "File loaded with fixes — {list}",
@@ -851,6 +874,7 @@ const I18N = {
 
     "error.urlRequired": "URL is required",
     "error.urlBlocked": "This URL is not allowed — use e.g. https://…",
+    "error.fileRead": "The file could not be read — choose it again",
 
     "dialog.connect.eyebrow": "Data file",
     "dialog.connect.title": "Where should the data be saved?",
@@ -997,7 +1021,8 @@ const I18N = {
     "toast.createdIn": "Created in {name}",
     "toast.openFailed": "The file could not be opened",
     "toast.reloaded": "The file changed outside the app — reloaded",
-    "toast.readFailedRetry": "The file could not be read — will try again when you return to this window"
+    "toast.readFailedRetry": "The file could not be read — will try again when you return to this window",
+    "toast.reconnectFailed": "Couldn't reconnect the file — try again"
   },
   cs:{
     "search.placeholder": "Hledat odkaz…",
@@ -1032,6 +1057,7 @@ const I18N = {
     "reason.notSternport": "soubor neobsahuje data SternPortu",
     "reason.otherVersion": "soubor je z jiné verze SternPortu",
     "reason.noPages": "soubor neobsahuje žádnou podstránku",
+    "reason.notFound": "soubor už neexistuje (přesunutý, přejmenovaný nebo smazaný)",
 
     "notes.suffix": " · opraveno — {list}",
     "notes.loaded": "Soubor načten s opravami — {list}",
@@ -1066,6 +1092,7 @@ const I18N = {
 
     "error.urlRequired": "Adresa je povinná",
     "error.urlBlocked": "Nepovolená adresa — použij např. https://…",
+    "error.fileRead": "Soubor se nepodařilo přečíst — vyber ho znovu",
 
     "dialog.connect.eyebrow": "Datový soubor",
     "dialog.connect.title": "Kam ukládat data?",
@@ -1212,7 +1239,8 @@ const I18N = {
     "toast.createdIn": "Založeno v {name}",
     "toast.openFailed": "Soubor se nepodařilo otevřít",
     "toast.reloaded": "Soubor se změnil zvenčí — načteno znovu",
-    "toast.readFailedRetry": "Soubor se nepodařilo přečíst — zkusím to znovu při návratu do okna"
+    "toast.readFailedRetry": "Soubor se nepodařilo přečíst — zkusím to znovu při návratu do okna",
+    "toast.reconnectFailed": "Soubor se nepodařilo znovu připojit — zkus to znovu"
   }
 };
 /* === END I18N === */
@@ -1290,12 +1318,29 @@ function labelFromUrl(url){
   return core.charAt(0).toUpperCase() + core.slice(1);
 }
 
-function toast(msg){
+/** Krátká hláška dole; { error:true } ji nechá déle. Nová hláška ruší časovač předchozí. */
+function toast(msg, { error = false } = {}){
   const t = document.getElementById("toast");
   t.textContent = msg;
   t.classList.add("show");
   clearTimeout(toast._t);
-  toast._t = setTimeout(()=>t.classList.remove("show"), 2200);
+  toast._t = setTimeout(()=>t.classList.remove("show"), error ? TOAST_ERROR_MS : TOAST_MS);
+}
+
+/**
+ * Zvýrazní výskyty dotazu v surovém textu (bez ohledu na velikost písmen, doslovně).
+ * Vrací HTML: každý úsek prošel esc(), shody jsou v <mark>. Jen do obsahu elementu, ne do atributu.
+ */
+function hi(text, query){
+  const s = String(text);
+  if(!query) return esc(s);
+  const re = new RegExp(String(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig");
+  let out = "", last = 0, m;
+  while((m = re.exec(s))){
+    out += esc(s.slice(last, m.index)) + "<mark>" + esc(m[0]) + "</mark>";
+    last = m.index + m[0].length;
+  }
+  return out + esc(s.slice(last));
 }
 
 /** Souhrn oprav z normalizeData pro toast; bez oprav vrací "". */
@@ -1368,27 +1413,40 @@ function openForm({ eyebrow, title, fields, submitLabel=t("common.save"), danger
     // dialogu (sdílíme jeden <dialog>) zrušilo tento navazující.
     let result = null;
     form.querySelector("[data-cancel]").onclick = ()=> dlg.close();
+    // odeslání je async (čtení souboru) — druhé odeslání během prvního se ignoruje (klik i Enter)
+    const submitBtn = form.querySelector('button[type=submit]');
+    let submitting = false;
     form.onsubmit = async e=>{
       e.preventDefault();
-      const out = {};
-      for(const f of fields){
-        const el = form.elements[f.name];
-        if(f.type === "file"){
-          const file = el && el.files && el.files[0];
-          out[f.name] = file ? await file.text() : "";   // obsah souboru jako text
-        }else{
-          out[f.name] = (el?.value || "").trim();
+      if(submitting) return;
+      submitting = true;
+      const errEl = form.querySelector("[data-error]");
+      const showError = msg => { errEl.textContent = msg; errEl.hidden = false; };
+      try{
+        submitBtn.disabled = true;
+        const out = {};
+        for(const f of fields){
+          const el = form.elements[f.name];
+          if(f.type === "file"){
+            const file = el && el.files && el.files[0];
+            try{
+              out[f.name] = file ? await file.text() : "";   // obsah souboru jako text
+            }catch(err){
+              showError(t("error.fileRead"));               // formulář zůstane otevřený
+              return;
+            }
+          }else{
+            out[f.name] = (el?.value || "").trim();
+          }
         }
+        const error = validate && validate(out);
+        if(error){ showError(error); return; }
+        result = out;
+        dlg.close();
+      }finally{
+        submitting = false;            // formulář zůstal otevřený → jde odeslat znovu
+        submitBtn.disabled = false;
       }
-      const error = validate && validate(out);
-      if(error){
-        const errEl = form.querySelector("[data-error]");
-        errEl.textContent = error;
-        errEl.hidden = false;
-        return;
-      }
-      result = out;
-      dlg.close();
     };
     dlg.addEventListener("close", ()=>resolve(result), { once:true });
     dlg.showModal();
@@ -1592,7 +1650,7 @@ function moveInArray(arr, from, to){
 
 async function deletePage(){
   const page = activePage();
-  if(page.id === homePage().id){ toast(t("toast.homeUndeletable")); return; }
+  if(page.id === homePage().id){ toast(t("toast.homeUndeletable"), { error:true }); return; }
   const n = page.sections.reduce((a,s)=>a+s.links.length,0);
   if(!await confirmDialog(t("confirm.deletePage.title", { name:page.name }),
     t("confirm.deletePage.text", { sections:tn("count.sections", page.sections.length), links:tn("count.links", n) }))) return;
@@ -1623,11 +1681,11 @@ async function importData(){
   try{
     parsed = JSON.parse(r.json);
   }catch(err){
-    toast(t("toast.jsonUnreadable"));
+    toast(t("toast.jsonUnreadable"), { error:true });
     return;
   }
   const n = normalizeData(parsed, { untitled:t("data.untitled") });
-  if(!n.ok){ toast(t("toast.importRejected", { reason:tref("reason." + n.reason) })); return; }
+  if(!n.ok){ toast(t("toast.importRejected", { reason:tref("reason." + n.reason) }), { error:true }); return; }
   state = n.data;
   activePageId = homePage().id;
   save(); render(); toast(t("toast.dataImported") + notesSuffix(n.notes));
@@ -1757,11 +1815,11 @@ async function importBookmarks(){
   if(!r) return;
 
   const html = r.html || r.paste;
-  if(!html){ toast(t("toast.noFileChosen")); return; }
+  if(!html){ toast(t("toast.noFileChosen"), { error:true }); return; }
 
   let items = [];
-  try{ items = parseBookmarks(html); }catch(err){ toast(t("toast.fileUnreadable")); return; }
-  if(!items.length){ toast(t("toast.noBookmarks")); return; }
+  try{ items = parseBookmarks(html); }catch(err){ toast(t("toast.fileUnreadable"), { error:true }); return; }
+  if(!items.length){ toast(t("toast.noBookmarks"), { error:true }); return; }
 
   const target = activePage();
   let added = 0, blocked = 0;
@@ -1850,7 +1908,7 @@ async function quickPaste(){
   const items = parsed.filter(it => it.url);
   const blocked = parsed.length - items.length;            // nepovolené adresy se přeskočí
   const skipped = blocked ? tn("toast.blockedSkipped", blocked) : "";
-  if(!items.length){ toast(t("toast.noAddressFound") + skipped); return; }
+  if(!items.length){ toast(t("toast.noAddressFound") + skipped, { error:true }); return; }
 
   let page = pageById(r.page) || homePage(), section = null;
   if(r.section){
@@ -1974,11 +2032,10 @@ function renderResults(){
       <button class="btn primary" data-act="add-link"><span class="plus">+</span> ${esc(t("search.none.button"))}</button></div>`;
     return;
   }
-  const hi = t => esc(t).replace(new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"), "<mark>$1</mark>");
   view.innerHTML = `<div class="results">${hits.map(({p,s,l},i)=>`
     <a class="result${i===0?" hit":""}${safeHref(l.url)?"":" blocked"}" ${hrefAttrs(l.url)}>
       ${faviconHtml(l.url, l.label)}
-      <span class="label">${hi(l.label)}</span>${safeHref(l.url)?"":blockedTag()}
+      <span class="label">${hi(l.label, q)}</span>${safeHref(l.url)?"":blockedTag()}
       <span class="where">${esc(p.name)} › ${esc(s.name)}</span>
     </a>`).join("")}</div>`;
 }
@@ -2205,6 +2262,7 @@ qEl.addEventListener("keydown", e=>{
 });
 
 document.addEventListener("keydown", e=>{
+  if(dlg.open) return;   // při otevřeném dialogu žádné globální zkratky (Esc a ovládání dialogu řeší prohlížeč)
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
   if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="k"){ e.preventDefault(); qEl.focus(); qEl.select(); }
   if(e.key === "/" && !typing){ e.preventDefault(); qEl.focus(); }
