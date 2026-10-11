@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="cs">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -303,24 +303,24 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 
   <div class="search">
     <span class="icon">⌕</span>
-    <input id="q" type="text" placeholder="Hledat odkaz…" autocomplete="off" spellcheck="false">
+    <input id="q" type="text" placeholder="Search links…" data-i18n-placeholder="search.placeholder" autocomplete="off" spellcheck="false">
     <kbd>Ctrl K</kbd>
   </div>
 
   <!-- panel tlačítek: vpravo nahoře, viditelný na hlavní i všech podstránkách -->
   <div class="panel">
-    <button class="chip" id="fileChip" title="Datový soubor">Nepřipojeno</button>
-    <button class="btn primary" id="addLink"><span class="plus">+</span><span class="txt">Odkaz</span></button>
-    <button class="btn" id="addSection"><span class="plus">+</span><span class="txt">Sekce</span></button>
-    <button class="btn" id="addPage"><span class="plus">+</span><span class="txt">Podstránka</span></button>
+    <button class="chip" id="fileChip">Not connected</button>
+    <button class="btn primary" id="addLink"><span class="plus">+</span><span class="txt" data-i18n="topbar.addLink">Link</span></button>
+    <button class="btn" id="addSection"><span class="plus">+</span><span class="txt" data-i18n="topbar.addSection">Section</span></button>
+    <button class="btn" id="addPage"><span class="plus">+</span><span class="txt" data-i18n="topbar.addPage">Page</span></button>
     <div class="sep"></div>
-    <button class="btn icon ghost" id="more" title="Další akce">⋯</button>
+    <button class="btn icon ghost" id="more" title="More actions" data-i18n-title="topbar.more">⋯</button>
   </div>
 </header>
 
 <div id="storageBanner"></div>
 
-<nav class="pages" id="pages" aria-label="Podstránky"></nav>
+<nav class="pages" id="pages" aria-label="Pages" data-i18n-aria-label="nav.pages"></nav>
 
 <main>
   <div class="page-head" id="pageHead"></div>
@@ -359,7 +359,7 @@ function idb(){
     };
     r.onblocked = ()=>{
       // upgrade drží jiná otevřená záložka se starší verzí — pokračujeme bez IndexedDB
-      console.warn("SternPort: upgrade IndexedDB blokuje jiná otevřená záložka");
+      console.warn("SternPort: IndexedDB upgrade is blocked by another open tab");
       settled = true; rej(new Error("IndexedDB blocked"));
     };
     r.onsuccess = ()=>{
@@ -391,7 +391,7 @@ async function loadSettings(){
   try{
     return normalizeSettings(await idbOp(IDB_SETTINGS, "readonly", st => st.get(IDB_SETTINGS_KEY)));
   }catch(err){
-    console.warn("SternPort: nastavení nejde načíst, platí výchozí", err);
+    console.warn("SternPort: settings could not be loaded, using defaults", err);
     return { ...DEFAULT_SETTINGS };
   }
 }
@@ -402,7 +402,7 @@ async function saveSettings(s){
     await idbOp(IDB_SETTINGS, "readwrite", st => st.put(settings, IDB_SETTINGS_KEY));
     return true;
   }catch(err){
-    toast("Nastavení se nepodařilo uložit — platí jen do zavření okna");
+    toast(t("toast.settingsSaveFailed"));
     return false;
   }
 }
@@ -419,7 +419,8 @@ async function askPermission(h){
 /**
  * Přečte a vyhodnotí datový soubor, globální stav nemění.
  * Vrací {kind:"empty"} | {kind:"ok", data, notes} | {kind:"invalid", reason},
- * vždy s lastModified. Do souboru, který skončil jako invalid, se nezapisuje.
+ * vždy s lastModified. reason je kód (text přes t("reason." + kód)).
+ * Do souboru, který skončil jako invalid, se nezapisuje.
  */
 async function readDataFile(h){
   const file = await h.getFile();
@@ -428,8 +429,8 @@ async function readDataFile(h){
   if(!text.trim()) return { kind:"empty", lastModified };
   let raw;
   try{ raw = JSON.parse(text); }
-  catch(err){ return { kind:"invalid", reason:"soubor není platný JSON", lastModified }; }
-  const r = normalizeData(raw);
+  catch(err){ return { kind:"invalid", reason:"notJson", lastModified }; }
+  const r = normalizeData(raw, { untitled:t("data.untitled") });
   return r.ok ? { kind:"ok", data:r.data, notes:r.notes, lastModified }
               : { kind:"invalid", reason:r.reason, lastModified };
 }
@@ -446,15 +447,15 @@ function save(){
   saveTimer = setTimeout(flush, 400);
 }
 async function flush(){
-  if(!handle){ setChip("Nepřipojeno", true); return; }
+  if(!handle){ setChip("chip.notConnected", true); return; }
   if(writing){ pending = true; return; }
   writing = true;
   try{
     await writeFile();
-    setChip(handle.name);
+    setChip("chip.fileName", false, { name:handle.name });
   }catch(err){
-    setChip("Zápis selhal", true);
-    toast("Do souboru se nepodařilo zapsat — zkontroluj oprávnění");
+    setChip("chip.writeFailed", true);
+    toast(t("toast.writeFailed"));
   }finally{
     writing = false;
     if(pending){ pending = false; flush(); }
@@ -469,7 +470,7 @@ async function pickFile(create){
       : (await window.showOpenFilePicker({ types:FILE_TYPES, multiple:false }))[0];
     const r = await readDataFile(h);      // nejdřív vyhodnotit, teprve pak připojit
     if(r.kind === "invalid"){
-      toast(`Soubor ${h.name} nejde použít — ${r.reason}. Zůstal beze změny.`);
+      toast(t("toast.fileUnusable", { name:h.name, reason:tref("reason." + r.reason) }));
       return;
     }
     handle = h;
@@ -479,37 +480,40 @@ async function pickFile(create){
       state = r.data;                     // obsah souboru má přednost
       activePageId = homePage().id;
       lastMod = r.lastModified;
-      toast(`Načteno ze souboru ${h.name}${notesText(r.notes, " · opraveno — ")}`);
+      toast(t("toast.loadedFrom", { name:h.name }) + notesSuffix(r.notes));
     }else{
       await writeFile();                  // prázdný nebo nový soubor — založíme obsah
-      toast(`Založeno v ${h.name}`);
+      toast(t("toast.createdIn", { name:h.name }));
     }
-    banner("");
-    setChip(h.name);
+    banner(null);
+    setChip("chip.fileName", false, { name:h.name });
     render();
   }catch(err){
-    if(err && err.name !== "AbortError") toast("Soubor se nepodařilo otevřít");
+    if(err && err.name !== "AbortError") toast(t("toast.openFailed"));
   }
 }
 
 async function detachFile(){
   await handleForget();
   handle = null;
-  setChip("Nepřipojeno", true);
-  bannerConnect("SternPort není připojen k souboru. Změny se nikam neukládají.");
+  setChip("chip.notConnected", true);
+  bannerConnect("banner.detached");
 }
 
 /* --- dialog pro výběr souboru --- */
 function connectDialog(){
+  // texty *Html jsou důvěryhodné šablony ze slovníku, bez parametrů
   dlg.innerHTML = `
-    <div class="dlg-head"><div class="eyebrow">Datový soubor</div><h3>Kam ukládat data?</h3></div>
+    <div class="dlg-head"><div class="eyebrow">${esc(t("dialog.connect.eyebrow"))}</div><h3>${esc(t("dialog.connect.title"))}</h3></div>
     <form class="dlg" method="dialog">
-      <p class="hint" style="margin:0">Vyber si ve své složce soubor <b>sternport.json</b>. Aplikace do něj zapisuje přímo při každé změně. Když v souboru už obsah je, přepíše to, co máš teď na obrazovce.</p>
+      <p class="hint" style="margin:0">${t("dialog.connect.introHtml")}</p>
+      <p class="hint" style="margin:0">${t("dialog.connect.openHtml")}</p>
+      <p class="hint" style="margin:0">${t("dialog.connect.createHtml")}</p>
       <div class="dlg-foot" style="justify-content:space-between">
-        <button type="button" class="btn ghost" data-cancel>Zrušit</button>
+        <button type="button" class="btn ghost" data-cancel>${esc(t("common.cancel"))}</button>
         <span style="display:flex;gap:8px">
-          <button type="button" class="btn" data-open>Otevřít existující</button>
-          <button type="button" class="btn primary" data-create>Založit nový</button>
+          <button type="button" class="btn" data-open>${esc(t("dialog.connect.openExisting"))}</button>
+          <button type="button" class="btn primary" data-create>${esc(t("dialog.connect.createNew"))}</button>
         </span>
       </div>
     </form>`;
@@ -519,41 +523,69 @@ function connectDialog(){
   dlg.showModal();
 }
 
-/* --- stavový proužek a chip v hlavičce --- */
-function banner(html){
-  document.getElementById("storageBanner").innerHTML = html ? `<div class="banner">${html}</div>` : "";
+/* --- stavový proužek a chip v hlavičce ---
+   Pamatují si klíč + parametry, ne hotový text — applyLanguage je pak přeloží. */
+let bannerState = null;   // {key, params, connect, onConnect} | null
+let chipState = { key:"chip.notConnected", params:null, warn:false };
+
+/** Proužek s HTML šablonou ze slovníku (klíč *Html); parametry se escapují. */
+function banner(key, params){
+  bannerState = key ? { key, params, connect:false } : null;
+  renderBanner();
 }
-function bannerConnect(text){
-  banner(`${esc(text)} <button class="btn" id="connectBtn" style="margin-left:10px;padding:5px 10px">Připojit soubor</button>`);
-  const b = document.getElementById("connectBtn");
-  if(b) b.onclick = connectDialog;
+/** Proužek s prostým textem a tlačítkem „Připojit soubor“ (výchozí akce connectDialog). */
+function bannerConnect(key, params, onConnect = connectDialog){
+  bannerState = { key, params, connect:true, onConnect };
+  renderBanner();
 }
-function setChip(text, warn){
+function renderBanner(){
+  const box = document.getElementById("storageBanner");
+  if(!bannerState){ box.innerHTML = ""; return; }
+  const { key, params, connect, onConnect } = bannerState;
+  if(connect){
+    box.innerHTML = `<div class="banner">${esc(t(key, params))} <button class="btn" id="connectBtn" style="margin-left:10px;padding:5px 10px">${esc(t("banner.connectButton"))}</button></div>`;
+    document.getElementById("connectBtn").onclick = onConnect;
+  }else{
+    const safe = params && Object.fromEntries(Object.entries(resolveParams(params)).map(([k, v]) => [k, esc(v)]));
+    box.innerHTML = `<div class="banner">${t(key, safe)}</div>`;
+  }
+}
+function setChip(key, warn, params){
+  chipState = { key, params:params || null, warn:!!warn };
+  renderChip();
+}
+function renderChip(){
   const el = document.getElementById("fileChip");
   if(!el) return;
-  el.textContent = text;
-  el.classList.toggle("warn", !!warn);
-  el.title = handle ? "Datový soubor — klikni pro změnu" : "Není připojen žádný soubor";
+  el.textContent = t(chipState.key, chipState.params);
+  el.classList.toggle("warn", chipState.warn);
+  el.title = t(handle ? "chip.titleConnected" : "chip.titleNone");
 }
 
 /* --- start úložiště --- */
 async function initStorage(){
   if(location.protocol === "file:"){
-    banner("Otevřeno přes <b>file://</b> — v tomto režimu prohlížeč zápis do souboru nepovolí. Spusť ve složce <code>python3 -m http.server 8080</code> a otevři <code>http://localhost:8080/</code>.");
-    setChip("Nepřipojeno", true);
+    banner("banner.fileProtocolHtml");
+    setChip("chip.notConnected", true);
+    return;
+  }
+  if(!window.isSecureContext){
+    // File System Access API je jen pro zabezpečený kontext — localhost na stejném portu ho splní
+    banner("banner.insecureHtml", { url:`http://localhost${location.port ? ":" + location.port : ""}/` });
+    setChip("chip.memoryOnly", true);
     return;
   }
   if(!FS_OK){
-    banner("Tenhle prohlížeč neumí zapisovat do souboru (potřebuje Chrome nebo Edge). Změny platí jen v tomto okně — ulož si je přes <b>⋯ → Exportovat</b>.");
-    setChip("Jen v paměti", true);
+    banner("banner.noFsApiHtml");
+    setChip("chip.memoryOnly", true);
     return;
   }
   let stored = null;
   try{ stored = await handleLoad(); }catch(err){ stored = null; }
 
   if(!stored){
-    bannerConnect("Zatím není vybraný datový soubor.");
-    setChip("Nepřipojeno", true);
+    bannerConnect("banner.noFile");
+    setChip("chip.notConnected", true);
     return;
   }
   if(await hasPermission(stored)){
@@ -561,47 +593,47 @@ async function initStorage(){
       const r = await readDataFile(stored);
       if(r.kind === "invalid"){
         await handleForget();             // do nečitelného souboru se nezapisuje
-        setChip("Čtení selhalo", true);
-        bannerConnect(`Soubor ${stored.name} nejde použít — ${r.reason}. Odpojeno, nic se nezapisuje.`);
+        setChip("chip.readFailed", true);
+        bannerConnect("banner.fileUnusable", { name:stored.name, reason:tref("reason." + r.reason) });
         return;
       }
       handle = stored;
       lastMod = r.lastModified;
       if(r.kind === "ok"){
         state = r.data;
-        const fixed = notesText(r.notes, "Soubor načten s opravami — ");
-        if(fixed) toast(fixed);
+        const fixed = notesText(r.notes);
+        if(fixed) toast(t("notes.loaded", { list:fixed }));
       }
-      setChip(stored.name);
-      banner("");
+      setChip("chip.fileName", false, { name:stored.name });
+      banner(null);
     }catch(err){
-      setChip("Čtení selhalo", true);
-      bannerConnect(`Soubor ${stored.name} se nepodařilo přečíst — možná se přesunul.`);
+      setChip("chip.readFailed", true);
+      bannerConnect("banner.moved", { name:stored.name });
       handle = null;
     }
   }else{
     // oprávnění se po restartu prohlížeče ztrácí, obnovit ho smí jen klik
-    bannerConnect(`Prohlížeč čeká na potvrzení přístupu k souboru ${stored.name}.`);
-    setChip("Čeká na potvrzení", true);
-    document.getElementById("connectBtn").onclick = async ()=>{
+    const reconnect = async ()=>{
       if(await askPermission(stored)){
         const r = await readDataFile(stored);
         if(r.kind === "invalid"){
           await handleForget();
-          setChip("Čtení selhalo", true);
-          bannerConnect(`Soubor ${stored.name} nejde použít — ${r.reason}. Odpojeno, nic se nezapisuje.`);
+          setChip("chip.readFailed", true);
+          bannerConnect("banner.fileUnusable", { name:stored.name, reason:tref("reason." + r.reason) });
           return;
         }
         handle = stored;
         lastMod = r.lastModified;
         if(r.kind === "ok"){ state = r.data; activePageId = homePage().id; }
-        banner(""); setChip(stored.name); render();
-        const fixed = r.kind === "ok" && notesText(r.notes, "Soubor načten s opravami — ");
-        if(fixed) toast(fixed);
+        banner(null); setChip("chip.fileName", false, { name:stored.name }); render();
+        const fixed = r.kind === "ok" && notesText(r.notes);
+        if(fixed) toast(t("notes.loaded", { list:fixed }));
       }else{
         connectDialog();
       }
     };
+    bannerConnect("banner.awaitingPermission", { name:stored.name }, reconnect);
+    setChip("chip.awaitingPermission", true);
   }
 }
 
@@ -618,17 +650,17 @@ window.addEventListener("focus", async ()=>{
         if(!pageById(activePageId)) activePageId = homePage().id;
         lastMod = r.lastModified;
         render();
-        toast(`Soubor se změnil zvenčí — načteno znovu${notesText(r.notes, " · opraveno — ")}`);
+        toast(t("toast.reloaded") + notesSuffix(r.notes));
       }else if(r.kind === "invalid"){
         handle = null;                    // do nečitelného souboru se nezapisuje
         clearTimeout(saveTimer);
-        setChip("Zápis pozastaven", true);
-        bannerConnect(`Soubor se změnil a nejde přečíst, zápis je pozastavený — ${r.reason}.`);
+        setChip("chip.writePaused", true);
+        bannerConnect("banner.changedUnreadable", { reason:tref("reason." + r.reason) });
       }
     }
   }catch(err){
-    setChip("Čtení selhalo", true);
-    toast("Soubor se nepodařilo přečíst — zkusím to znovu při návratu do okna");
+    setChip("chip.readFailed", true);
+    toast(t("toast.readFailedRetry"));
   }
 });
 
@@ -637,7 +669,7 @@ window.addEventListener("focus", async ()=>{
    ============================================================== */
 /* === PURE: data === */
 /* Bez DOM a bez globálního stavu — blok se dá vyříznout a testovat samostatně. */
-const DEFAULT_SECTION = "K rozšíření";   // popisek nové výchozí sekce; výchozí je ta s inbox:true
+const LEGACY_INBOX_NAME = "K rozšíření";   // jen pro migraci starých souborů; výchozí je sekce s inbox:true
 const uid = () => Math.random().toString(36).slice(2,10);
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const BLOCKED_PROTOCOLS = new Set(["javascript:","data:","vbscript:","blob:"]);
@@ -663,16 +695,17 @@ const safeHref = url => isAllowedUrl(url) ? url : null;
 
 /**
  * Ověří načtený JSON proti kontraktu verze 1 a poskládá z něj nový objekt.
- * Vrací {ok:true, data, notes} | {ok:false, reason}; notes = počty oprav.
+ * Vrací {ok:true, data, notes} | {ok:false, reason}; notes = počty oprav,
+ * reason = kód (notSternport | otherVersion | noPages). untitled = název při opravě.
  */
-function normalizeData(raw){
+function normalizeData(raw, { untitled = "Untitled" } = {}){
   const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
-  if(!isObj(raw)) return { ok:false, reason:"soubor neobsahuje data SternPortu" };
+  if(!isObj(raw)) return { ok:false, reason:"notSternport" };
   if(typeof raw.version === "number" && raw.version !== 1)
-    return { ok:false, reason:"soubor je z jiné verze SternPortu" };
+    return { ok:false, reason:"otherVersion" };
   if(raw.version !== 1 || !Array.isArray(raw.pages))
-    return { ok:false, reason:"soubor neobsahuje data SternPortu" };
-  if(!raw.pages.length) return { ok:false, reason:"soubor neobsahuje žádnou podstránku" };
+    return { ok:false, reason:"notSternport" };
+  if(!raw.pages.length) return { ok:false, reason:"noPages" };
 
   const notes = { ids:0, names:0, dropped:0, inbox:0 };
   const seen = new Set();
@@ -686,7 +719,7 @@ function normalizeData(raw){
   };
   const fixName = v => {
     const t = text(v);
-    if(t === null){ notes.names++; return "Bez názvu"; }
+    if(t === null){ notes.names++; return untitled; }
     return t;
   };
 
@@ -697,7 +730,7 @@ function normalizeData(raw){
       isObj(s) || (notes.dropped++, false));
     // příznak smí mít jen první sekce; bez příznaku migruje první sekce „K rozšíření“
     let inboxAt = rawSections.findIndex(s => s.inbox === true);
-    if(inboxAt < 0) inboxAt = rawSections.findIndex(s => s.name === DEFAULT_SECTION);
+    if(inboxAt < 0) inboxAt = rawSections.findIndex(s => s.name === LEGACY_INBOX_NAME);
     notes.inbox += rawSections.filter((s,i) => s.inbox === true && i !== inboxAt).length;
 
     const page = { id:fixId(p.id), name:fixName(p.name), sections:[] };
@@ -708,18 +741,18 @@ function normalizeData(raw){
       for(const l of Array.isArray(s.links) ? s.links : []){
         if(!isObj(l) || typeof l.url !== "string"){ notes.dropped++; continue; }
         let label = text(l.label);
-        if(label === null){ notes.names++; label = text(l.url) ?? "Bez názvu"; }
+        if(label === null){ notes.names++; label = text(l.url) ?? untitled; }
         section.links.push({ id:fixId(l.id), label, url:l.url });
       }
       page.sections.push(section);
     });
     pages.push(page);
   }
-  if(!pages.length) return { ok:false, reason:"soubor neobsahuje žádnou podstránku" };
+  if(!pages.length) return { ok:false, reason:"noPages" };
   return { ok:true, data:{ version:1, pages }, notes };
 }
 
-/* Nastavení patří prohlížeči (IndexedDB), ne datovému souboru. lang:null = podle prohlížeče. */
+/* Nastavení patří prohlížeči (IndexedDB), ne datovému souboru. lang:null = výchozí angličtina. */
 const DEFAULT_SETTINGS = Object.freeze({ favicons:false, lang:null });
 
 /** Vždy vrátí platné nastavení: neplatné hodnoty → výchozí, neznámé klíče pryč. */
@@ -730,12 +763,493 @@ function normalizeSettings(raw){
     lang: s.lang === "cs" || s.lang === "en" || s.lang === null ? s.lang : DEFAULT_SETTINGS.lang
   };
 }
+
+/** Jazyk rozhraní: čeština jen na výslovnou volbu, jinak vždy angličtina. */
+const resolveLang = settingLang => settingLang === "cs" ? "cs" : "en";
+
+/** Kategorie plurálu pro slovník (one / few / other); "many" (desetinná čísla v cs) → "other". */
+function pluralCategory(lang, n){
+  const c = new Intl.PluralRules(lang).select(n);
+  return c === "many" ? "other" : c;
+}
+
+/** Nahradí {name} hodnotou z params; chybějící parametr nechá jako {name}. */
+function format(template, params){
+  return String(template).replace(/\{(\w+)\}/g, (m, k) =>
+    params && params[k] !== undefined && params[k] !== null ? String(params[k]) : m);
+}
 /* === END PURE === */
+
+/* === I18N === */
+/* Klíče s příponou Html jsou důvěryhodné HTML šablony (parametry se escapují zvlášť),
+   ostatní texty jsou prosté a při vložení do HTML se escapují celé. */
+const I18N = {
+  en:{
+    "search.placeholder": "Search links…",
+    "topbar.addLink": "Link",
+    "topbar.addSection": "Section",
+    "topbar.addPage": "Page",
+    "topbar.more": "More actions",
+    "nav.pages": "Pages",
+
+    "chip.notConnected": "Not connected",
+    "chip.fileName": "{name}",
+    "chip.writeFailed": "Write failed",
+    "chip.readFailed": "Read failed",
+    "chip.memoryOnly": "Memory only",
+    "chip.awaitingPermission": "Awaiting permission",
+    "chip.writePaused": "Writing paused",
+    "chip.titleConnected": "Data file — click to change",
+    "chip.titleNone": "No file connected",
+
+    "banner.connectButton": "Connect file",
+    "banner.fileProtocolHtml": "Opened via <b>file://</b> — in this mode the browser won't allow writing to a file. In the folder run <code>python3 -m http.server 8080 --bind 127.0.0.1</code> and open <code>http://localhost:8080/</code>.",
+    "banner.insecureHtml": "The browser won't allow writing to a file from this address. Open <code>{url}</code> on this computer instead. Until then, changes live only in this window — save them via <b>⋯ → Export data (JSON)</b>.",
+    "banner.noFsApiHtml": "This browser can't write to a file (it needs a Chromium-based browser such as Chrome or Edge). Changes live only in this window — save them via <b>⋯ → Export data (JSON)</b>.",
+    "banner.detached": "SternPort is not connected to a file. Changes are not saved anywhere.",
+    "banner.noFile": "No data file selected yet.",
+    "banner.fileUnusable": "File {name} can't be used — {reason}. Disconnected; nothing will be written.",
+    "banner.moved": "File {name} could not be read — it may have been moved.",
+    "banner.awaitingPermission": "The browser needs your permission to access {name} again.",
+    "banner.changedUnreadable": "The file changed and can't be read; writing is paused — {reason}.",
+
+    "reason.notJson": "the file is not valid JSON",
+    "reason.notSternport": "the file doesn't contain SternPort data",
+    "reason.otherVersion": "the file is from a different version of SternPort",
+    "reason.noPages": "the file contains no pages",
+
+    "notes.suffix": " · fixed — {list}",
+    "notes.loaded": "File loaded with fixes — {list}",
+    "notes.ids":     { one:"{n} new ID", other:"{n} new IDs" },
+    "notes.names":   { one:"{n} name filled in", other:"{n} names filled in" },
+    "notes.dropped": { one:"{n} item skipped", other:"{n} items skipped" },
+    "notes.inbox":   { one:"{n} extra default-section flag removed", other:"{n} extra default-section flags removed" },
+
+    "data.untitled": "Untitled",
+    "data.home": "Home",
+    "data.inbox": "Unsorted",
+
+    "count.sections": { one:"{n} section", other:"{n} sections" },
+    "count.links":    { one:"{n} link", other:"{n} links" },
+
+    "common.save": "Save",
+    "common.cancel": "Cancel",
+    "common.create": "Create",
+    "common.done": "Done",
+    "common.edit": "Edit",
+    "common.delete": "Delete",
+    "common.keep": "Keep",
+
+    "field.page": "Page",
+    "field.section": "Section",
+    "field.url": "URL",
+    "field.label": "Label",
+    "field.name": "Name",
+    "field.sectionName": "Section name",
+    "field.position": "Position",
+    "field.unsortedOption": "— no section (→ {inbox}) —",
+
+    "error.urlRequired": "URL is required",
+    "error.urlBlocked": "This URL is not allowed — use e.g. https://…",
+
+    "dialog.connect.eyebrow": "Data file",
+    "dialog.connect.title": "Where should the data be saved?",
+    "dialog.connect.introHtml": "The app writes every change straight into one JSON file in your folder, e.g. <b>sternport.json</b>.",
+    "dialog.connect.openHtml": "<b>Open existing</b> loads a file you already have — its content replaces what is on screen now.",
+    "dialog.connect.createHtml": "<b>Create new</b> creates a new file and saves what's on screen into it. Careful: if you pick an existing file there and confirm replacing it, the browser empties that file first — its previous content is lost. To keep existing data, use <b>Open existing</b>.",
+    "dialog.connect.openExisting": "Open existing",
+    "dialog.connect.createNew": "Create new",
+    "dialog.confirm.eyebrow": "Confirm",
+
+    "dialog.addPage.eyebrow": "New page",
+    "dialog.addPage.title": "What should it be called?",
+    "dialog.addPage.name": "Page name",
+    "dialog.addPage.placeholder": "e.g. Work, Shopping, Docs",
+    "toast.pageCreated": "Page “{name}” created",
+
+    "dialog.addSection.eyebrow": "New section",
+    "dialog.addSection.title": "Add a section",
+    "dialog.addSection.placeholder": "e.g. Docs",
+    "dialog.addSection.pageHint": "If you don't choose, the section is created on the home page.",
+    "toast.sectionAdded": "Section “{name}” added",
+
+    "dialog.addLink.eyebrow": "New link",
+    "dialog.addLink.title": "Add a link",
+    "dialog.addLink.labelPlaceholder": "Optional — derived from the URL",
+    "dialog.addLink.sectionHint": "If you don't choose, the link goes to the “{inbox}” section of the selected page.",
+    "dialog.addLink.submit": "Add link",
+    "toast.linkAdded": "Saved to “{page} › {section}”",
+
+    "dialog.editLink.eyebrow": "Edit link",
+    "dialog.editLink.location": "Location",
+    "dialog.editLink.locationHint": "Changing the location moves the link.",
+    "toast.linkUpdated": "Link updated",
+    "confirm.deleteLink.title": "Delete link",
+    "confirm.deleteLink.text": "“{label}” will be removed from this section.",
+    "toast.linkDeleted": "Link deleted",
+
+    "dialog.editSection.title": "Edit section",
+    "dialog.editSection.posHint": "An alternative to dragging by the ⠿ handle.",
+    "confirm.deleteSection.title": "Delete section “{name}”",
+    "confirm.deleteSection.text": { one:"The section contains {n} link. It will be deleted with it.", other:"The section contains {n} links. They will be deleted with it." },
+    "confirm.deleteSection.empty": "The empty section will be removed.",
+    "toast.sectionDeleted": "Section deleted",
+
+    "dialog.editPage.title": "Edit page",
+    "dialog.editPage.position": "Position in the tab bar",
+    "dialog.editPage.posHint": "The first page is always the home page — the target for unsorted links.",
+    "toast.homeUndeletable": "The home page can't be deleted",
+    "confirm.deletePage.title": "Delete “{name}”",
+    "confirm.deletePage.text": "{sections} and {links} will be removed.",
+    "toast.pageDeleted": "Page deleted",
+
+    "dialog.backup.eyebrow": "Backup",
+    "dialog.export.title": "Export data",
+    "dialog.export.field": "JSON — copy it and keep it safe",
+    "dialog.import.title": "Import data",
+    "dialog.import.field": "Paste previously exported JSON",
+    "dialog.import.hint": "Replaces all current content.",
+    "dialog.import.submit": "Replace content",
+    "toast.jsonUnreadable": "Couldn't read it — check the JSON",
+    "toast.importRejected": "Couldn't import — {reason}",
+    "toast.dataImported": "Data imported",
+
+    "settings.eyebrow": "Settings",
+    "settings.title": "Applies to this browser",
+    "settings.favicons": "Site icons",
+    "settings.favicons.off": "Off (default)",
+    "settings.favicons.on": "On — load from Google",
+    "settings.favicons.hint": "When on, the domain of every link is sent to Google (www.google.com/s2/favicons). Otherwise letters are shown.",
+    "settings.lang": "Language",
+    "settings.lang.defaultOption": "{language} (default)",
+    "lang.en": "English",
+    "lang.cs": "Čeština",
+    "toast.settingsSaved": "Settings saved",
+    "toast.settingsSaveFailed": "Settings could not be saved — they apply only until this window is closed",
+
+    "dialog.bookmarks.eyebrow": "Import",
+    "dialog.bookmarks.title": "Bookmarks from your browser",
+    "dialog.bookmarks.file": "bookmarks.html file",
+    "dialog.bookmarks.fileHint": "Chrome: Bookmark manager → ⋮ → Export bookmarks. Firefox: Library → Import and Backup → Export Bookmarks to HTML.",
+    "dialog.bookmarks.mode": "What to do with folders",
+    "dialog.bookmarks.modePages": "Top-level folders → pages",
+    "dialog.bookmarks.modeSections": "Everything onto this page, folders → sections",
+    "dialog.bookmarks.paste": "Or paste the file content manually",
+    "dialog.bookmarks.pasteHint": "Use this when choosing a file doesn't work in this environment.",
+    "dialog.bookmarks.submit": "Import",
+    "toast.noFileChosen": "No file chosen",
+    "toast.fileUnreadable": "The file could not be read",
+    "toast.noBookmarks": "No bookmarks found in the file",
+    "toast.bookmarksImported": { one:"Imported {links} from {n} bookmark", other:"Imported {links} from {n} bookmarks" },
+    "toast.blockedSkipped": { one:", skipped {n} blocked URL", other:", skipped {n} blocked URLs" },
+
+    "bookmarklet.prompt": "Copy:",
+    "dialog.bookmarklet.eyebrow": "Bookmarklet",
+    "dialog.bookmarklet.title": "Add the current page",
+    "dialog.bookmarklet.field": "Button code",
+    "dialog.bookmarklet.hint": "Create a new bookmark in your browser, paste this code as its address and name it “Add to SternPort”. Click it on any page — it copies the title and address. Then come back here and use ⋯ → Quick paste.",
+
+    "dialog.paste.eyebrow": "Quick paste",
+    "dialog.paste.title": "Links from the clipboard",
+    "dialog.paste.field": "One per line: “Name | URL”",
+    "dialog.paste.hintLoaded": "Loaded from the clipboard — you can edit it. One line = one link.",
+    "dialog.paste.hintDenied": "The browser didn't allow clipboard access, paste the content manually (Ctrl+V). One line = one link.",
+    "dialog.paste.submit": "Add",
+    "toast.noAddressFound": "No URL found",
+    "toast.pasted": { one:"Added {n} link to “{section}”", other:"Added {n} links to “{section}”" },
+
+    "link.blocked": "blocked URL",
+    "link.blockedTitle": "Blocked URL: {url}",
+    "section.dragHandle": "Drag to reorder",
+    "section.addHere": "Add link to this section",
+    "section.rename": "Rename",
+    "section.delete": "Delete section",
+    "section.empty": "Empty so far. Add the first link with the + button.",
+    "section.collapse": "▲ Collapse",
+    "section.expand": "▼ Expand (+{n})",
+    "board.empty.title": "No sections yet",
+    "board.empty.text": "A section is a column of buttons. Create the first one and start adding links.",
+    "board.empty.button": "Add section",
+    "search.title": "Search",
+    "search.found": { one:"{n} result · Enter opens the first", other:"{n} results · Enter opens the first" },
+    "search.none.title": "No results for “{query}”",
+    "search.none.text": "Try a shorter term, or turn it into a new link right away.",
+    "search.none.button": "Add link",
+    "toast.movedTo": "Moved to “{page} › {section}”",
+
+    "menu.title": "What do you want to do?",
+    "menu.field": "Action",
+    "menu.paste": "Quick paste from the clipboard",
+    "menu.bookmarks": "Import browser bookmarks (HTML)",
+    "menu.bookmarklet": "Bookmarklet “Add current page”",
+    "menu.rename": "Edit this page (name, order)",
+    "menu.delete": "Delete this page",
+    "menu.file": "Change data file",
+    "menu.detach": "Disconnect data file",
+    "menu.export": "Export data (JSON)",
+    "menu.import": "Import data (JSON)",
+    "menu.settings": "Settings…",
+    "menu.submit": "Go",
+
+    "toast.writeFailed": "Could not write to the file — check permissions",
+    "toast.fileUnusable": "File {name} can't be used — {reason}. It was left unchanged.",
+    "toast.loadedFrom": "Loaded from {name}",
+    "toast.createdIn": "Created in {name}",
+    "toast.openFailed": "The file could not be opened",
+    "toast.reloaded": "The file changed outside the app — reloaded",
+    "toast.readFailedRetry": "The file could not be read — will try again when you return to this window"
+  },
+  cs:{
+    "search.placeholder": "Hledat odkaz…",
+    "topbar.addLink": "Odkaz",
+    "topbar.addSection": "Sekce",
+    "topbar.addPage": "Podstránka",
+    "topbar.more": "Další akce",
+    "nav.pages": "Podstránky",
+
+    "chip.notConnected": "Nepřipojeno",
+    "chip.fileName": "{name}",
+    "chip.writeFailed": "Zápis selhal",
+    "chip.readFailed": "Čtení selhalo",
+    "chip.memoryOnly": "Jen v paměti",
+    "chip.awaitingPermission": "Čeká na potvrzení",
+    "chip.writePaused": "Zápis pozastaven",
+    "chip.titleConnected": "Datový soubor — klikni pro změnu",
+    "chip.titleNone": "Není připojen žádný soubor",
+
+    "banner.connectButton": "Připojit soubor",
+    "banner.fileProtocolHtml": "Otevřeno přes <b>file://</b> — v tomto režimu prohlížeč zápis do souboru nepovolí. Spusť ve složce <code>python3 -m http.server 8080 --bind 127.0.0.1</code> a otevři <code>http://localhost:8080/</code>.",
+    "banner.insecureHtml": "Z této adresy prohlížeč zápis do souboru nepovolí. Otevři místo ní <code>{url}</code> na tomto počítači. Do té doby platí změny jen v tomto okně — ulož si je přes <b>⋯ → Exportovat data (JSON)</b>.",
+    "banner.noFsApiHtml": "Tenhle prohlížeč neumí zapisovat do souboru (potřebuje prohlížeč postavený na Chromiu, např. Chrome nebo Edge). Změny platí jen v tomto okně — ulož si je přes <b>⋯ → Exportovat data (JSON)</b>.",
+    "banner.detached": "SternPort není připojen k souboru. Změny se nikam neukládají.",
+    "banner.noFile": "Zatím není vybraný datový soubor.",
+    "banner.fileUnusable": "Soubor {name} nejde použít — {reason}. Odpojeno, nic se nezapisuje.",
+    "banner.moved": "Soubor {name} se nepodařilo přečíst — možná se přesunul.",
+    "banner.awaitingPermission": "Prohlížeč čeká na potvrzení přístupu k souboru {name}.",
+    "banner.changedUnreadable": "Soubor se změnil a nejde přečíst, zápis je pozastavený — {reason}.",
+
+    "reason.notJson": "soubor není platný JSON",
+    "reason.notSternport": "soubor neobsahuje data SternPortu",
+    "reason.otherVersion": "soubor je z jiné verze SternPortu",
+    "reason.noPages": "soubor neobsahuje žádnou podstránku",
+
+    "notes.suffix": " · opraveno — {list}",
+    "notes.loaded": "Soubor načten s opravami — {list}",
+    "notes.ids":     { one:"{n} nové id", few:"{n} nová id", other:"{n} nových id" },
+    "notes.names":   { one:"{n} doplněný název", few:"{n} doplněné názvy", other:"{n} doplněných názvů" },
+    "notes.dropped": { one:"{n} vynechaná položka", few:"{n} vynechané položky", other:"{n} vynechaných položek" },
+    "notes.inbox":   { one:"{n} zrušený příznak výchozí sekce", few:"{n} zrušené příznaky výchozí sekce", other:"{n} zrušených příznaků výchozí sekce" },
+
+    "data.untitled": "Bez názvu",
+    "data.home": "Hlavní stránka",
+    "data.inbox": "K rozšíření",
+
+    "count.sections": { one:"{n} sekce", few:"{n} sekce", other:"{n} sekcí" },
+    "count.links":    { one:"{n} odkaz", few:"{n} odkazy", other:"{n} odkazů" },
+
+    "common.save": "Uložit",
+    "common.cancel": "Zrušit",
+    "common.create": "Vytvořit",
+    "common.done": "Hotovo",
+    "common.edit": "Upravit",
+    "common.delete": "Smazat",
+    "common.keep": "Ponechat",
+
+    "field.page": "Podstránka",
+    "field.section": "Sekce",
+    "field.url": "Adresa",
+    "field.label": "Popisek",
+    "field.name": "Název",
+    "field.sectionName": "Název sekce",
+    "field.position": "Pozice",
+    "field.unsortedOption": "— nezařazeno (→ {inbox}) —",
+
+    "error.urlRequired": "Adresa je povinná",
+    "error.urlBlocked": "Nepovolená adresa — použij např. https://…",
+
+    "dialog.connect.eyebrow": "Datový soubor",
+    "dialog.connect.title": "Kam ukládat data?",
+    "dialog.connect.introHtml": "Aplikace zapisuje každou změnu přímo do jednoho JSON souboru ve tvé složce, např. <b>sternport.json</b>.",
+    "dialog.connect.openHtml": "<b>Otevřít existující</b> načte soubor, který už máš — jeho obsah nahradí to, co je teď na obrazovce.",
+    "dialog.connect.createHtml": "<b>Založit nový</b> vytvoří nový soubor a uloží do něj to, co je na obrazovce. Pozor: když v něm vybereš existující soubor a potvrdíš nahrazení, prohlížeč ho nejdřív vyprázdní a jeho dosavadní obsah se ztratí. Existující data otevírej přes <b>Otevřít existující</b>.",
+    "dialog.connect.openExisting": "Otevřít existující",
+    "dialog.connect.createNew": "Založit nový",
+    "dialog.confirm.eyebrow": "Potvrzení",
+
+    "dialog.addPage.eyebrow": "Nová podstránka",
+    "dialog.addPage.title": "Jak se má jmenovat?",
+    "dialog.addPage.name": "Název podstránky",
+    "dialog.addPage.placeholder": "např. Práce, Nákupy, Dokumentace",
+    "toast.pageCreated": "Podstránka „{name}“ vytvořena",
+
+    "dialog.addSection.eyebrow": "Nová sekce",
+    "dialog.addSection.title": "Sekce na podstránce",
+    "dialog.addSection.placeholder": "např. Dokumentace",
+    "dialog.addSection.pageHint": "Když nevybereš, sekce vznikne na hlavní stránce.",
+    "toast.sectionAdded": "Sekce „{name}“ přidána",
+
+    "dialog.addLink.eyebrow": "Nový odkaz",
+    "dialog.addLink.title": "Vytvořit tlačítko",
+    "dialog.addLink.labelPlaceholder": "Nepovinné — doplní se z adresy",
+    "dialog.addLink.sectionHint": "Bez výběru spadne odkaz do sekce „{inbox}“ zvolené stránky.",
+    "dialog.addLink.submit": "Vytvořit tlačítko",
+    "toast.linkAdded": "Uloženo do „{page} › {section}“",
+
+    "dialog.editLink.eyebrow": "Úprava odkazu",
+    "dialog.editLink.location": "Umístění",
+    "dialog.editLink.locationHint": "Změnou umístění odkaz přesuneš.",
+    "toast.linkUpdated": "Odkaz upraven",
+    "confirm.deleteLink.title": "Smazat odkaz",
+    "confirm.deleteLink.text": "„{label}“ zmizí z této sekce.",
+    "toast.linkDeleted": "Odkaz smazán",
+
+    "dialog.editSection.title": "Upravit sekci",
+    "dialog.editSection.posHint": "Alternativa k přetahování za úchyt ⠿.",
+    "confirm.deleteSection.title": "Smazat sekci „{name}“",
+    "confirm.deleteSection.text": { one:"Sekce obsahuje {n} odkaz. Smaže se spolu s ní.", few:"Sekce obsahuje {n} odkazy. Smažou se spolu s ní.", other:"Sekce obsahuje {n} odkazů. Smažou se spolu s ní." },
+    "confirm.deleteSection.empty": "Prázdná sekce se odstraní.",
+    "toast.sectionDeleted": "Sekce smazána",
+
+    "dialog.editPage.title": "Upravit podstránku",
+    "dialog.editPage.position": "Pozice v liště",
+    "dialog.editPage.posHint": "První podstránka je vždy ta hlavní — cíl pro nezařazené odkazy.",
+    "toast.homeUndeletable": "Hlavní stránku nelze smazat",
+    "confirm.deletePage.title": "Smazat „{name}“",
+    "confirm.deletePage.text": "Zmizí {sections} a {links}.",
+    "toast.pageDeleted": "Podstránka smazána",
+
+    "dialog.backup.eyebrow": "Záloha",
+    "dialog.export.title": "Exportovat data",
+    "dialog.export.field": "JSON — zkopíruj a ulož si",
+    "dialog.import.title": "Importovat data",
+    "dialog.import.field": "Vlož dřívější JSON",
+    "dialog.import.hint": "Nahradí veškerý současný obsah.",
+    "dialog.import.submit": "Nahradit obsah",
+    "toast.jsonUnreadable": "Nešlo přečíst — zkontroluj JSON",
+    "toast.importRejected": "Nešlo nahrát — {reason}",
+    "toast.dataImported": "Data nahrána",
+
+    "settings.eyebrow": "Nastavení",
+    "settings.title": "Platí pro tento prohlížeč",
+    "settings.favicons": "Ikony webů",
+    "settings.favicons.off": "Vypnuto (výchozí)",
+    "settings.favicons.on": "Zapnuto — načítat ze služby Google",
+    "settings.favicons.hint": "Při zapnutí se doména každého odkazu odešle Googlu (www.google.com/s2/favicons). Bez toho se ukazují písmena.",
+    "settings.lang": "Jazyk",
+    "settings.lang.defaultOption": "{language} (výchozí)",
+    "lang.en": "English",
+    "lang.cs": "Čeština",
+    "toast.settingsSaved": "Nastavení uloženo",
+    "toast.settingsSaveFailed": "Nastavení se nepodařilo uložit — platí jen do zavření okna",
+
+    "dialog.bookmarks.eyebrow": "Import",
+    "dialog.bookmarks.title": "Záložky z prohlížeče",
+    "dialog.bookmarks.file": "Soubor bookmarks.html",
+    "dialog.bookmarks.fileHint": "Chrome: Správce záložek → ⋮ → Exportovat záložky. Firefox: Knihovna → Import a zálohy → Exportovat do HTML.",
+    "dialog.bookmarks.mode": "Co udělat se složkami",
+    "dialog.bookmarks.modePages": "Složky 1. úrovně → podstránky",
+    "dialog.bookmarks.modeSections": "Všechno na tuto podstránku, složky → sekce",
+    "dialog.bookmarks.paste": "Nebo vlož obsah souboru ručně",
+    "dialog.bookmarks.pasteHint": "Použij, když výběr souboru v tomto prostředí nefunguje.",
+    "dialog.bookmarks.submit": "Importovat",
+    "toast.noFileChosen": "Nevybral jsi soubor",
+    "toast.fileUnreadable": "Soubor se nepodařilo přečíst",
+    "toast.noBookmarks": "Žádné záložky jsem v souboru nenašel",
+    "toast.bookmarksImported": { one:"Naimportováno: {links} z {n} záložky", few:"Naimportováno: {links} z {n} záložek", other:"Naimportováno: {links} z {n} záložek" },
+    "toast.blockedSkipped": { one:", přeskočena {n} nepovolená adresa", few:", přeskočeny {n} nepovolené adresy", other:", přeskočeno {n} nepovolených adres" },
+
+    "bookmarklet.prompt": "Zkopíruj:",
+    "dialog.bookmarklet.eyebrow": "Bookmarklet",
+    "dialog.bookmarklet.title": "Přidat aktuální stránku",
+    "dialog.bookmarklet.field": "Kód tlačítka",
+    "dialog.bookmarklet.hint": "Vytvoř v prohlížeči novou záložku, jako adresu vlož tento kód a pojmenuj ji „Do SternPortu“. Na libovolné stránce ji klikni — zkopíruje název a adresu. Pak se sem vrať a dej ⋯ → Rychlé vložení.",
+
+    "dialog.paste.eyebrow": "Rychlé vložení",
+    "dialog.paste.title": "Odkazy ze schránky",
+    "dialog.paste.field": "Řádky „Název | adresa“",
+    "dialog.paste.hintLoaded": "Načteno ze schránky — můžeš upravit. Každý řádek = jeden odkaz.",
+    "dialog.paste.hintDenied": "Schránku prohlížeč nepustil, vlož obsah ručně (Ctrl+V). Každý řádek = jeden odkaz.",
+    "dialog.paste.submit": "Vložit",
+    "toast.noAddressFound": "Nenašel jsem žádnou adresu",
+    "toast.pasted": { one:"Vložen {n} odkaz do „{section}“", few:"Vloženy {n} odkazy do „{section}“", other:"Vloženo {n} odkazů do „{section}“" },
+
+    "link.blocked": "nepovolená adresa",
+    "link.blockedTitle": "Nepovolená adresa: {url}",
+    "section.dragHandle": "Přetáhni pro změnu pořadí",
+    "section.addHere": "Přidat odkaz do sekce",
+    "section.rename": "Přejmenovat",
+    "section.delete": "Smazat sekci",
+    "section.empty": "Zatím prázdné. Přidej první odkaz tlačítkem +.",
+    "section.collapse": "▲ Sbalit",
+    "section.expand": "▼ Rozbalit (+{n})",
+    "board.empty.title": "Zatím žádná sekce",
+    "board.empty.text": "Sekce je sloupec tlačítek. Založ první a začni plnit odkazy.",
+    "board.empty.button": "Přidat sekci",
+    "search.title": "Hledání",
+    "search.found": { one:"{n} výsledek · Enter otevře první", few:"{n} výsledky · Enter otevře první", other:"{n} výsledků · Enter otevře první" },
+    "search.none.title": "Nic k „{query}“",
+    "search.none.text": "Zkus kratší výraz, nebo z toho rovnou udělej nový odkaz.",
+    "search.none.button": "Přidat odkaz",
+    "toast.movedTo": "Přesunuto na „{page} › {section}“",
+
+    "menu.title": "Co chceš udělat?",
+    "menu.field": "Akce",
+    "menu.paste": "Rychlé vložení ze schránky",
+    "menu.bookmarks": "Importovat záložky prohlížeče (HTML)",
+    "menu.bookmarklet": "Bookmarklet „Přidat aktuální stránku“",
+    "menu.rename": "Upravit tuto podstránku (název, pořadí)",
+    "menu.delete": "Smazat tuto podstránku",
+    "menu.file": "Změnit datový soubor",
+    "menu.detach": "Odpojit datový soubor",
+    "menu.export": "Exportovat data (JSON)",
+    "menu.import": "Importovat data (JSON)",
+    "menu.settings": "Nastavení…",
+    "menu.submit": "Provést",
+
+    "toast.writeFailed": "Do souboru se nepodařilo zapsat — zkontroluj oprávnění",
+    "toast.fileUnusable": "Soubor {name} nejde použít — {reason}. Zůstal beze změny.",
+    "toast.loadedFrom": "Načteno ze souboru {name}",
+    "toast.createdIn": "Založeno v {name}",
+    "toast.openFailed": "Soubor se nepodařilo otevřít",
+    "toast.reloaded": "Soubor se změnil zvenčí — načteno znovu",
+    "toast.readFailedRetry": "Soubor se nepodařilo přečíst — zkusím to znovu při návratu do okna"
+  }
+};
+/* === END I18N === */
+
+let lang = "en";   // aktuální jazyk rozhraní; nastavuje applyLanguage()
+
+/** Odkaz na text, který se přeloží až při vykreslení — parametr pro t()/tn(). */
+const tref = (key, params) => ({ key, params });
+
+/** Parametry typu tref() přeloží na text; ostatní nechá. */
+function resolveParams(params){
+  if(!params) return params;
+  const out = {};
+  for(const [k, v] of Object.entries(params))
+    out[k] = v && typeof v === "object" ? t(v.key, v.params) : v;
+  return out;
+}
+
+/** Text pro aktuální jazyk; chybějící klíč → varování a vrátí samotný klíč. */
+function t(key, params){
+  const v = I18N[lang] && I18N[lang][key];
+  if(typeof v !== "string"){ console.warn(`SternPort i18n: missing key "${key}" (${lang})`); return key; }
+  return format(v, resolveParams(params));
+}
+
+/** Text s počtem: tvar podle pluralCategory, {n} = počet. */
+function tn(key, n, params){
+  const v = I18N[lang] && I18N[lang][key];
+  const form = v && typeof v === "object" ? (v[pluralCategory(lang, n)] ?? v.other) : null;
+  if(typeof form !== "string"){ console.warn(`SternPort i18n: missing plural key "${key}" (${lang})`); return key; }
+  return format(form, resolveParams({ ...params, n }));
+}
 
 function blankState(){
   return {
     version:1,
-    pages:[{ id:uid(), name:"Hlavní stránka", sections:[{ id:uid(), name:DEFAULT_SECTION, inbox:true, links:[] }] }]
+    pages:[{ id:uid(), name:t("data.home"), sections:[{ id:uid(), name:t("data.inbox"), inbox:true, links:[] }] }]
   };
 }
 
@@ -753,11 +1267,11 @@ const pageById   = id => state.pages.find(p => p.id === id);
 /** Najde nebo vytvoří výchozí sekci (inbox:true) — záchytný bod pro odkazy bez zařazení. */
 function defaultSection(page){
   let s = page.sections.find(x => x.inbox);
-  if(!s){ s = { id:uid(), name:DEFAULT_SECTION, inbox:true, links:[] }; page.sections.unshift(s); }
+  if(!s){ s = { id:uid(), name:t("data.inbox"), inbox:true, links:[] }; page.sections.unshift(s); }
   return s;
 }
 /** Popisek výchozí sekce stránky pro výběry „nezařazeno“. */
-const inboxName = page => (page.sections.find(x => x.inbox) || { name:DEFAULT_SECTION }).name;
+const inboxName = page => (page.sections.find(x => x.inbox) || { name:t("data.inbox") }).name;
 
 /* ==============================================================
    POMOCNÉ FUNKCE
@@ -785,19 +1299,24 @@ function toast(msg){
 }
 
 /** Souhrn oprav z normalizeData pro toast; bez oprav vrací "". */
-function notesText(notes, prefix){
+function notesText(notes){
   const parts = [];
-  if(notes.ids)     parts.push(`nová id: ${notes.ids}`);
-  if(notes.names)   parts.push(`doplněné názvy: ${notes.names}`);
-  if(notes.dropped) parts.push(`vynechané položky: ${notes.dropped}`);
-  if(notes.inbox)   parts.push(`zrušené příznaky výchozí sekce: ${notes.inbox}`);
-  return parts.length ? prefix + parts.join(", ") : "";
+  if(notes.ids)     parts.push(tn("notes.ids", notes.ids));
+  if(notes.names)   parts.push(tn("notes.names", notes.names));
+  if(notes.dropped) parts.push(tn("notes.dropped", notes.dropped));
+  if(notes.inbox)   parts.push(tn("notes.inbox", notes.inbox));
+  return parts.join(", ");
+}
+/** Souhrn oprav jako přípona za jiný toast; bez oprav "". */
+function notesSuffix(notes){
+  const list = notesText(notes);
+  return list ? t("notes.suffix", { list }) : "";
 }
 
 /** Kontrola pole Adresa v dialogu odkazu; null = v pořádku. */
 function urlError(out){
-  if(!out.url) return "Adresa je povinná";
-  return normalizeUrl(out.url) ? null : "Nepovolená adresa — použij např. https://…";
+  if(!out.url) return t("error.urlRequired");
+  return normalizeUrl(out.url) ? null : t("error.urlBlocked");
 }
 
 /* ==============================================================
@@ -810,7 +1329,7 @@ const dlg = document.getElementById("dlg");
  * validate(out) → text chyby, nebo null; s chybou dialog zůstane otevřený.
  * Vrací Promise s objektem hodnot, nebo null při zrušení.
  */
-function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false, validate=null }){
+function openForm({ eyebrow, title, fields, submitLabel=t("common.save"), danger=false, validate=null }){
   return new Promise(resolve=>{
     const body = fields.map(f=>{
       if(f.type === "select"){
@@ -837,7 +1356,7 @@ function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false,
         ${body}
         <p class="hint" data-error hidden style="margin:0;color:var(--danger)"></p>
         <div class="dlg-foot">
-          <button type="button" class="btn ghost" data-cancel>Zrušit</button>
+          <button type="button" class="btn ghost" data-cancel>${esc(t("common.cancel"))}</button>
           <button type="submit" class="btn primary">${esc(submitLabel)}</button>
         </div>
       </form>`;
@@ -878,14 +1397,14 @@ function openForm({ eyebrow, title, fields, submitLabel="Uložit", danger=false,
   });
 }
 
-function confirmDialog(title, text, okLabel="Smazat"){
+function confirmDialog(title, text, okLabel=t("common.delete")){
   return new Promise(resolve=>{
     dlg.innerHTML = `
-      <div class="dlg-head"><div class="eyebrow">Potvrzení</div><h3>${esc(title)}</h3></div>
+      <div class="dlg-head"><div class="eyebrow">${esc(t("dialog.confirm.eyebrow"))}</div><h3>${esc(title)}</h3></div>
       <form class="dlg" method="dialog">
         <p class="hint" style="margin:0">${esc(text)}</p>
         <div class="dlg-foot">
-          <button type="button" class="btn ghost" data-cancel>Ponechat</button>
+          <button type="button" class="btn ghost" data-cancel>${esc(t("common.keep"))}</button>
           <button type="submit" class="btn" style="border-color:var(--danger);color:var(--danger)">${esc(okLabel)}</button>
         </div>
       </form>`;
@@ -902,61 +1421,62 @@ function confirmDialog(title, text, okLabel="Smazat"){
    ============================================================== */
 async function actionAddPage(){
   const r = await openForm({
-    eyebrow:"Nová podstránka", title:"Jak se má jmenovat?",
-    fields:[{ name:"name", label:"Název podstránky", placeholder:"např. Práce, Nákupy, Dokumentace" }],
-    submitLabel:"Vytvořit"
+    eyebrow:t("dialog.addPage.eyebrow"), title:t("dialog.addPage.title"),
+    fields:[{ name:"name", label:t("dialog.addPage.name"), placeholder:t("dialog.addPage.placeholder") }],
+    submitLabel:t("common.create")
   });
   if(!r) return;
-  const name = r.name || "Bez názvu";
-  const page = { id:uid(), name, sections:[{ id:uid(), name:DEFAULT_SECTION, inbox:true, links:[] }] };
+  const name = r.name || t("data.untitled");
+  const page = { id:uid(), name, sections:[{ id:uid(), name:t("data.inbox"), inbox:true, links:[] }] };
   state.pages.push(page);
   activePageId = page.id;
   save(); render();
-  toast(`Podstránka „${name}“ vytvořena`);
+  toast(t("toast.pageCreated", { name }));
 }
 
 async function actionAddSection(){
   const r = await openForm({
-    eyebrow:"Nová sekce", title:"Sekce na podstránce",
+    eyebrow:t("dialog.addSection.eyebrow"), title:t("dialog.addSection.title"),
     fields:[
-      { name:"name", label:"Název sekce", placeholder:"např. Dokumentace" },
-      { name:"page", label:"Podstránka", type:"select", value:activePage().id,
+      { name:"name", label:t("field.sectionName"), placeholder:t("dialog.addSection.placeholder") },
+      { name:"page", label:t("field.page"), type:"select", value:activePage().id,
         options:state.pages.map(p=>({ value:p.id, label:p.name })),
-        hint:"Když nevybereš, sekce vznikne na hlavní stránce." }
+        hint:t("dialog.addSection.pageHint") }
     ],
-    submitLabel:"Vytvořit"
+    submitLabel:t("common.create")
   });
   if(!r) return;
   const page = pageById(r.page) || homePage();
-  const name = r.name || "Bez názvu";
+  const name = r.name || t("data.untitled");
   page.sections.push({ id:uid(), name, links:[] });
   activePageId = page.id;
   save(); render();
-  toast(`Sekce „${name}“ přidána`);
+  toast(t("toast.sectionAdded", { name }));
 }
 
 /** Přidání odkazu s kaskádou: nevybraná stránka → hlavní, nevybraná sekce → „K rozšíření“. */
 async function actionAddLink(presetPageId, presetSectionId){
   const pid = presetPageId || activePage().id;
-  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${inboxName(pageById(pid) || homePage())}) —` }];
+  const inbox = inboxName(pageById(pid) || homePage());
+  const sectionOptions = [{ value:"", label:t("field.unsortedOption", { inbox }) }];
   const collect = p => p.sections.map(s => ({ value:`${p.id}:${s.id}`, label:s.name }));
   state.pages.forEach(p => sectionOptions.push(...collect(p).map(o => ({
     value:o.value, label: p.id===pid ? o.label : `${p.name} › ${o.label}`
   }))));
 
   const r = await openForm({
-    eyebrow:"Nový odkaz", title:"Vytvořit tlačítko",
+    eyebrow:t("dialog.addLink.eyebrow"), title:t("dialog.addLink.title"),
     fields:[
-      { name:"url", label:"Adresa", placeholder:"docs.laravel.com" },
-      { name:"label", label:"Popisek", placeholder:"Nepovinné — doplní se z adresy" },
-      { name:"page", label:"Podstránka", type:"select", value:pid,
+      { name:"url", label:t("field.url"), placeholder:"docs.laravel.com" },
+      { name:"label", label:t("field.label"), placeholder:t("dialog.addLink.labelPlaceholder") },
+      { name:"page", label:t("field.page"), type:"select", value:pid,
         options:state.pages.map(p=>({ value:p.id, label:p.name })) },
-      { name:"section", label:"Sekce", type:"select",
+      { name:"section", label:t("field.section"), type:"select",
         value: presetSectionId ? `${pid}:${presetSectionId}` : "",
         options:sectionOptions,
-        hint:"Bez výběru spadne odkaz do sekce „K rozšíření“ zvolené stránky." }
+        hint:t("dialog.addLink.sectionHint", { inbox }) }
     ],
-    submitLabel:"Vytvořit tlačítko",
+    submitLabel:t("dialog.addLink.submit"),
     validate:urlError
   });
   if(!r) return;
@@ -975,7 +1495,7 @@ async function actionAddLink(presetPageId, presetSectionId){
   section.links.push({ id:uid(), label:r.label || labelFromUrl(url), url });
   activePageId = page.id;
   save(); render();
-  toast(`Uloženo do „${page.name} › ${section.name}“`);
+  toast(t("toast.linkAdded", { page:page.name, section:section.name }));
 }
 
 /* ==============================================================
@@ -990,12 +1510,12 @@ async function editLink(pageId, sectionId, linkId){
   state.pages.forEach(p => p.sections.forEach(s => opts.push({ value:`${p.id}:${s.id}`, label:`${p.name} › ${s.name}` })));
 
   const r = await openForm({
-    eyebrow:"Úprava odkazu", title:link.label,
+    eyebrow:t("dialog.editLink.eyebrow"), title:link.label,
     fields:[
-      { name:"label", label:"Popisek", value:link.label },
-      { name:"url", label:"Adresa", value:link.url },
-      { name:"target", label:"Umístění", type:"select", value:`${pageId}:${sectionId}`, options:opts,
-        hint:"Změnou umístění odkaz přesuneš." }
+      { name:"label", label:t("field.label"), value:link.label },
+      { name:"url", label:t("field.url"), value:link.url },
+      { name:"target", label:t("dialog.editLink.location"), type:"select", value:`${pageId}:${sectionId}`, options:opts,
+        hint:t("dialog.editLink.locationHint") }
     ],
     validate:urlError
   });
@@ -1010,27 +1530,27 @@ async function editLink(pageId, sectionId, linkId){
     pageById(pTo).sections.find(s => s.id === sTo).links.push(link);
   }
   save(); render();
-  toast("Odkaz upraven");
+  toast(t("toast.linkUpdated"));
 }
 
 async function deleteLink(pageId, sectionId, linkId){
   const section = pageById(pageId).sections.find(s => s.id === sectionId);
   const link = section.links.find(l => l.id === linkId);
-  if(!await confirmDialog("Smazat odkaz", `„${link.label}“ zmizí z této sekce.`)) return;
+  if(!await confirmDialog(t("confirm.deleteLink.title"), t("confirm.deleteLink.text", { label:link.label }))) return;
   section.links = section.links.filter(l => l.id !== linkId);
-  save(); render(); toast("Odkaz smazán");
+  save(); render(); toast(t("toast.linkDeleted"));
 }
 
 async function renameSection(pageId, sectionId){
   const page = pageById(pageId);
   const idx = page.sections.findIndex(s => s.id === sectionId);
   const section = page.sections[idx];
-  const r = await openForm({ eyebrow:"Sekce", title:"Upravit sekci",
+  const r = await openForm({ eyebrow:t("field.section"), title:t("dialog.editSection.title"),
     fields:[
-      { name:"name", label:"Název sekce", value:section.name },
-      { name:"pos", label:"Pozice", type:"select", value:String(idx),
+      { name:"name", label:t("field.sectionName"), value:section.name },
+      { name:"pos", label:t("field.position"), type:"select", value:String(idx),
         options:page.sections.map((s,i)=>({ value:String(i), label:`${i+1}. — ${s.name}` })),
-        hint:"Alternativa k přetahování za úchyt ⠿." }
+        hint:t("dialog.editSection.posHint") }
     ] });
   if(!r || !r.name) return;
   section.name = r.name;
@@ -1042,21 +1562,21 @@ async function deleteSection(pageId, sectionId){
   const page = pageById(pageId);
   const section = page.sections.find(s => s.id === sectionId);
   const n = section.links.length;
-  const msg = n ? `Sekce obsahuje ${n} odkazů. Smažou se spolu s ní.` : "Prázdná sekce se odstraní.";
-  if(!await confirmDialog(`Smazat sekci „${section.name}“`, msg)) return;
+  const msg = n ? tn("confirm.deleteSection.text", n) : t("confirm.deleteSection.empty");
+  if(!await confirmDialog(t("confirm.deleteSection.title", { name:section.name }), msg)) return;
   page.sections = page.sections.filter(s => s.id !== sectionId);
-  save(); render(); toast("Sekce smazána");
+  save(); render(); toast(t("toast.sectionDeleted"));
 }
 
 async function renamePage(){
   const page = activePage();
   const idx = state.pages.indexOf(page);
-  const r = await openForm({ eyebrow:"Podstránka", title:"Upravit podstránku",
+  const r = await openForm({ eyebrow:t("field.page"), title:t("dialog.editPage.title"),
     fields:[
-      { name:"name", label:"Název", value:page.name },
-      { name:"pos", label:"Pozice v liště", type:"select", value:String(idx),
+      { name:"name", label:t("field.name"), value:page.name },
+      { name:"pos", label:t("dialog.editPage.position"), type:"select", value:String(idx),
         options:state.pages.map((p,i)=>({ value:String(i), label:`${i+1}. — ${p.name}` })),
-        hint:"První podstránka je vždy ta hlavní — cíl pro nezařazené odkazy." }
+        hint:t("dialog.editPage.posHint") }
     ] });
   if(!r || !r.name) return;
   page.name = r.name;
@@ -1072,12 +1592,13 @@ function moveInArray(arr, from, to){
 
 async function deletePage(){
   const page = activePage();
-  if(page.id === homePage().id){ toast("Hlavní stránku nelze smazat"); return; }
+  if(page.id === homePage().id){ toast(t("toast.homeUndeletable")); return; }
   const n = page.sections.reduce((a,s)=>a+s.links.length,0);
-  if(!await confirmDialog(`Smazat „${page.name}“`, `Zmizí ${page.sections.length} sekcí a ${n} odkazů.`)) return;
+  if(!await confirmDialog(t("confirm.deletePage.title", { name:page.name }),
+    t("confirm.deletePage.text", { sections:tn("count.sections", page.sections.length), links:tn("count.links", n) }))) return;
   state.pages = state.pages.filter(p => p.id !== page.id);
   activePageId = homePage().id;
-  save(); render(); toast("Podstránka smazána");
+  save(); render(); toast(t("toast.pageDeleted"));
 }
 
 /* ==============================================================
@@ -1085,51 +1606,60 @@ async function deletePage(){
    ============================================================== */
 async function exportData(){
   await openForm({
-    eyebrow:"Záloha", title:"Exportovat data",
-    fields:[{ name:"json", label:"JSON — zkopíruj a ulož si", type:"textarea", value:JSON.stringify(state, null, 2) }],
-    submitLabel:"Hotovo"
+    eyebrow:t("dialog.backup.eyebrow"), title:t("dialog.export.title"),
+    fields:[{ name:"json", label:t("dialog.export.field"), type:"textarea", value:JSON.stringify(state, null, 2) }],
+    submitLabel:t("common.done")
   });
 }
 async function importData(){
   const r = await openForm({
-    eyebrow:"Záloha", title:"Importovat data",
-    fields:[{ name:"json", label:"Vlož dřívější JSON", type:"textarea", value:"",
-      hint:"Nahradí veškerý současný obsah." }],
-    submitLabel:"Nahradit obsah"
+    eyebrow:t("dialog.backup.eyebrow"), title:t("dialog.import.title"),
+    fields:[{ name:"json", label:t("dialog.import.field"), type:"textarea", value:"",
+      hint:t("dialog.import.hint") }],
+    submitLabel:t("dialog.import.submit")
   });
   if(!r || !r.json) return;
   let parsed;
   try{
     parsed = JSON.parse(r.json);
   }catch(err){
-    toast("Nešlo přečíst — zkontroluj JSON");
+    toast(t("toast.jsonUnreadable"));
     return;
   }
-  const n = normalizeData(parsed);
-  if(!n.ok){ toast(`Nešlo nahrát — ${n.reason}`); return; }
+  const n = normalizeData(parsed, { untitled:t("data.untitled") });
+  if(!n.ok){ toast(t("toast.importRejected", { reason:tref("reason." + n.reason) })); return; }
   state = n.data;
   activePageId = homePage().id;
-  save(); render(); toast(`Data nahrána${notesText(n.notes, " · opraveno — ")}`);
+  save(); render(); toast(t("toast.dataImported") + notesSuffix(n.notes));
 }
 
 /* ==============================================================
    NASTAVENÍ (prohlížeče, ne dat)
    ============================================================== */
-/** Jeden select na klíč nastavení; v = skutečná hodnota, value = text pro <option>. */
+/**
+ * Jeden select na klíč nastavení; v = skutečná hodnota, value = text pro <option>.
+ * Popisky jsou klíče slovníku (labelKey, hintKey, labelParams) — překládají se při otevření.
+ */
 const SETTINGS_FIELDS = [
-  { key:"favicons", label:"Ikony webů",
+  { key:"favicons", labelKey:"settings.favicons", hintKey:"settings.favicons.hint",
     options:[
-      { value:"off", label:"Vypnuto (výchozí)",                  v:false },
-      { value:"on",  label:"Zapnuto — načítat ze služby Google", v:true }
-    ],
-    hint:"Při zapnutí se doména každého odkazu odešle Googlu (www.google.com/s2/favicons). Bez toho se ukazují písmena." }
+      { value:"off", labelKey:"settings.favicons.off", v:false },
+      { value:"on",  labelKey:"settings.favicons.on",  v:true }
+    ] },
+  // názvy jazyků vždy v jejich vlastním jazyce; uložené "en" se ukáže jako English (první volba)
+  { key:"lang", labelKey:"settings.lang",
+    options:[
+      { value:"default", labelKey:"settings.lang.defaultOption", labelParams:{ language:tref("lang.en") }, v:null },
+      { value:"cs",      labelKey:"lang.cs", v:"cs" }
+    ] }
 ];
 
 async function settingsDialog(){
   const r = await openForm({
-    eyebrow:"Nastavení", title:"Platí pro tento prohlížeč",
+    eyebrow:t("settings.eyebrow"), title:t("settings.title"),
     fields:SETTINGS_FIELDS.map(f => ({
-      name:f.key, label:f.label, type:"select", hint:f.hint, options:f.options,
+      name:f.key, label:t(f.labelKey), type:"select", hint:f.hintKey ? t(f.hintKey) : "",
+      options:f.options.map(o => ({ value:o.value, label:t(o.labelKey, o.labelParams) })),
       value:(f.options.find(o => o.v === settings[f.key]) || f.options[0]).value
     }))
   });
@@ -1140,8 +1670,8 @@ async function settingsDialog(){
     if(o) next[f.key] = o.v;
   });
   const stored = await saveSettings(next);
-  render();
-  if(stored) toast("Nastavení uloženo");
+  if(resolveLang(settings.lang) !== lang) applyLanguage(); else render();
+  if(stored) toast(t("toast.settingsSaved"));
 }
 
 /* ==============================================================
@@ -1165,7 +1695,7 @@ function collectBookmarks(dl, path, out, seen){
         if(!sub && node.nextElementSibling && node.nextElementSibling.tagName === "DL") sub = node.nextElementSibling;
         if(sub && !seen.has(sub)){
           seen.add(sub);
-          collectBookmarks(sub, path.concat((h3.textContent||"Bez názvu").trim()), out, seen);
+          collectBookmarks(sub, path.concat((h3.textContent||t("data.untitled")).trim()), out, seen);
         }
       }
     }else if(node.tagName === "DL" && !seen.has(node)){
@@ -1210,28 +1740,28 @@ function ensureSection(page, name){
 
 async function importBookmarks(){
   const r = await openForm({
-    eyebrow:"Import", title:"Záložky z prohlížeče",
+    eyebrow:t("dialog.bookmarks.eyebrow"), title:t("dialog.bookmarks.title"),
     fields:[
-      { name:"html", label:"Soubor bookmarks.html", type:"file", accept:".html,.htm,text/html",
-        hint:"Chrome: Správce záložek → ⋮ → Exportovat záložky. Firefox: Knihovna → Import a zálohy → Exportovat do HTML." },
-      { name:"mode", label:"Co udělat se složkami", type:"select", value:"pages",
+      { name:"html", label:t("dialog.bookmarks.file"), type:"file", accept:".html,.htm,text/html",
+        hint:t("dialog.bookmarks.fileHint") },
+      { name:"mode", label:t("dialog.bookmarks.mode"), type:"select", value:"pages",
         options:[
-          { value:"pages",    label:"Složky 1. úrovně → podstránky" },
-          { value:"sections", label:"Všechno na tuto podstránku, složky → sekce" }
+          { value:"pages",    label:t("dialog.bookmarks.modePages") },
+          { value:"sections", label:t("dialog.bookmarks.modeSections") }
         ]},
-      { name:"paste", label:"Nebo vlož obsah souboru ručně", type:"textarea", value:"",
-        hint:"Použij, když výběr souboru v tomto prostředí nefunguje." }
+      { name:"paste", label:t("dialog.bookmarks.paste"), type:"textarea", value:"",
+        hint:t("dialog.bookmarks.pasteHint") }
     ],
-    submitLabel:"Importovat"
+    submitLabel:t("dialog.bookmarks.submit")
   });
   if(!r) return;
 
   const html = r.html || r.paste;
-  if(!html){ toast("Nevybral jsi soubor"); return; }
+  if(!html){ toast(t("toast.noFileChosen")); return; }
 
   let items = [];
-  try{ items = parseBookmarks(html); }catch(err){ toast("Soubor se nepodařilo přečíst"); return; }
-  if(!items.length){ toast("Žádné záložky jsem v souboru nenašel"); return; }
+  try{ items = parseBookmarks(html); }catch(err){ toast(t("toast.fileUnreadable")); return; }
+  if(!items.length){ toast(t("toast.noBookmarks")); return; }
 
   const target = activePage();
   let added = 0, blocked = 0;
@@ -1254,24 +1784,28 @@ async function importBookmarks(){
   });
 
   save(); render();
-  toast(`Naimportováno ${added} odkazů z ${items.length} záložek${blocked ? `, nepovolené adresy přeskočeny: ${blocked}` : ""}`);
+  toast(tn("toast.bookmarksImported", items.length, { links:tn("count.links", added) })
+    + (blocked ? tn("toast.blockedSkipped", blocked) : ""));
 }
 
 /* ==============================================================
    RYCHLÉ VLOŽENÍ + BOOKMARKLET
    ============================================================== */
-const BOOKMARKLET =
-  "javascript:(function(){var s=document.title+' | '+location.href;" +
-  "if(navigator.clipboard&&navigator.clipboard.writeText){" +
-  "navigator.clipboard.writeText(s).then(function(){},function(){prompt('Zkopíruj:',s)})}" +
-  "else{prompt('Zkopíruj:',s)}})();";
+/** Kód bookmarkletu; text výzvy v aktuálním jazyce rozhraní. */
+function bookmarklet(){
+  const ask = `prompt(${JSON.stringify(t("bookmarklet.prompt"))},s)`;
+  return "javascript:(function(){var s=document.title+' | '+location.href;" +
+    "if(navigator.clipboard&&navigator.clipboard.writeText){" +
+    `navigator.clipboard.writeText(s).then(function(){},function(){${ask}})}` +
+    `else{${ask}}})();`;
+}
 
 async function showBookmarklet(){
   await openForm({
-    eyebrow:"Bookmarklet", title:"Přidat aktuální stránku",
-    fields:[{ name:"code", label:"Kód tlačítka", type:"textarea", value:BOOKMARKLET,
-      hint:"Vytvoř v prohlížeči novou záložku, jako adresu vlož tento kód a pojmenuj ji „Do SternPortu“. Na libovolné stránce ji klikni — zkopíruje název a adresu. Pak se sem vrať a dej ⋯ → Rychlé vložení." }],
-    submitLabel:"Hotovo"
+    eyebrow:t("dialog.bookmarklet.eyebrow"), title:t("dialog.bookmarklet.title"),
+    fields:[{ name:"code", label:t("dialog.bookmarklet.field"), type:"textarea", value:bookmarklet(),
+      hint:t("dialog.bookmarklet.hint") }],
+    submitLabel:t("common.done")
   });
 }
 
@@ -1295,29 +1829,28 @@ async function quickPaste(){
   let clip = "";
   try{ clip = await navigator.clipboard.readText(); }catch(err){ clip = ""; }
 
-  const sectionOptions = [{ value:"", label:`— nezařazeno (→ ${inboxName(activePage())}) —` }];
+  const sectionOptions = [{ value:"", label:t("field.unsortedOption", { inbox:inboxName(activePage()) }) }];
   state.pages.forEach(p => p.sections.forEach(s =>
     sectionOptions.push({ value:`${p.id}:${s.id}`, label:`${p.name} › ${s.name}` })));
 
   const r = await openForm({
-    eyebrow:"Rychlé vložení", title:"Odkazy ze schránky",
+    eyebrow:t("dialog.paste.eyebrow"), title:t("dialog.paste.title"),
     fields:[
-      { name:"text", label:"Řádky „Název | adresa“", type:"textarea", value:clip,
-        hint: clip ? "Načteno ze schránky — můžeš upravit. Každý řádek = jeden odkaz."
-                   : "Schránku prohlížeč nepustil, vlož obsah ručně (Ctrl+V). Každý řádek = jeden odkaz." },
-      { name:"page", label:"Podstránka", type:"select", value:activePage().id,
+      { name:"text", label:t("dialog.paste.field"), type:"textarea", value:clip,
+        hint: clip ? t("dialog.paste.hintLoaded") : t("dialog.paste.hintDenied") },
+      { name:"page", label:t("field.page"), type:"select", value:activePage().id,
         options:state.pages.map(p=>({ value:p.id, label:p.name })) },
-      { name:"section", label:"Sekce", type:"select", value:"", options:sectionOptions }
+      { name:"section", label:t("field.section"), type:"select", value:"", options:sectionOptions }
     ],
-    submitLabel:"Vložit"
+    submitLabel:t("dialog.paste.submit")
   });
   if(!r) return;
 
   const parsed = parseQuickLines(r.text);
   const items = parsed.filter(it => it.url);
   const blocked = parsed.length - items.length;            // nepovolené adresy se přeskočí
-  const skipped = blocked ? `, nepovolené adresy přeskočeny: ${blocked}` : "";
-  if(!items.length){ toast(`Nenašel jsem žádnou adresu${skipped}`); return; }
+  const skipped = blocked ? tn("toast.blockedSkipped", blocked) : "";
+  if(!items.length){ toast(t("toast.noAddressFound") + skipped); return; }
 
   let page = pageById(r.page) || homePage(), section = null;
   if(r.section){
@@ -1331,7 +1864,7 @@ async function quickPaste(){
   items.forEach(it => section.links.push({ id:uid(), label:it.label || labelFromUrl(it.url), url:it.url }));
   activePageId = page.id;
   save(); render();
-  toast(`Vloženo ${items.length} do „${section.name}“${skipped}`);
+  toast(tn("toast.pasted", items.length, { section:section.name }) + skipped);
 }
 
 /* ==============================================================
@@ -1346,13 +1879,13 @@ function faviconHtml(url, label){
          onload="this.previousElementSibling.remove()" onerror="this.remove()">`;
 }
 
-const BLOCKED_TAG = `<span class="blocked-tag">nepovolená adresa</span>`;
+const blockedTag = () => `<span class="blocked-tag">${esc(t("link.blocked"))}</span>`;
 
 /** Atributy odkazu: s povolenou adresou href, jinak neklikatelný a označený. */
 function hrefAttrs(url){
   const href = safeHref(url);
   return href ? `href="${esc(href)}" target="_blank" rel="noopener noreferrer"`
-              : `aria-disabled="true" title="Nepovolená adresa: ${esc(url)}"`;
+              : `aria-disabled="true" title="${esc(t("link.blockedTitle", { url }))}"`;
 }
 
 function linkHtml(pageId, sectionId, link){
@@ -1362,11 +1895,11 @@ function linkHtml(pageId, sectionId, link){
     <a ${hrefAttrs(link.url)}${blocked?` class="blocked"`:""} draggable="false">
       ${faviconHtml(link.url, link.label)}
       <span class="label">${esc(link.label)}</span>
-      ${blocked ? BLOCKED_TAG : h?`<span class="host">${esc(h)}</span>`:""}
+      ${blocked ? blockedTag() : h?`<span class="host">${esc(h)}</span>`:""}
     </a>
     <div class="row-actions">
-      <button class="mini" title="Upravit" data-act="edit-link" data-p="${esc(pageId)}" data-s="${esc(sectionId)}" data-l="${esc(link.id)}">✎</button>
-      <button class="mini del" title="Smazat" data-act="del-link" data-p="${esc(pageId)}" data-s="${esc(sectionId)}" data-l="${esc(link.id)}">✕</button>
+      <button class="mini" title="${esc(t("common.edit"))}" data-act="edit-link" data-p="${esc(pageId)}" data-s="${esc(sectionId)}" data-l="${esc(link.id)}">✎</button>
+      <button class="mini del" title="${esc(t("common.delete"))}" data-act="del-link" data-p="${esc(pageId)}" data-s="${esc(sectionId)}" data-l="${esc(link.id)}">✕</button>
     </div>
   </li>`;
 }
@@ -1379,20 +1912,20 @@ function sectionHtml(page, section){
 
   return `<article class="section${section.inbox?" is-default":""}" data-p="${esc(page.id)}" data-s="${esc(section.id)}">
     <div class="section-head" draggable="true" data-drag="section" data-p="${esc(page.id)}" data-s="${esc(section.id)}">
-      <span class="handle" title="Přetáhni pro změnu pořadí">⠿</span>
+      <span class="handle" title="${esc(t("section.dragHandle"))}">⠿</span>
       <h2 title="${esc(section.name)}">${esc(section.name)}</h2>
       <span class="count">${total}</span>
-      <button class="mini" title="Přidat odkaz do sekce" data-act="add-here" data-p="${esc(page.id)}" data-s="${esc(section.id)}">+</button>
-      <button class="mini" title="Přejmenovat" data-act="ren-sec" data-p="${esc(page.id)}" data-s="${esc(section.id)}">✎</button>
-      <button class="mini del" title="Smazat sekci" data-act="del-sec" data-p="${esc(page.id)}" data-s="${esc(section.id)}">✕</button>
+      <button class="mini" title="${esc(t("section.addHere"))}" data-act="add-here" data-p="${esc(page.id)}" data-s="${esc(section.id)}">+</button>
+      <button class="mini" title="${esc(t("section.rename"))}" data-act="ren-sec" data-p="${esc(page.id)}" data-s="${esc(section.id)}">✎</button>
+      <button class="mini del" title="${esc(t("section.delete"))}" data-act="del-sec" data-p="${esc(page.id)}" data-s="${esc(section.id)}">✕</button>
     </div>
     <ul class="links">
       ${total ? visible.map(l => linkHtml(page.id, section.id, l)).join("")
-              : `<li class="empty-slot">Zatím prázdné. Přidej první odkaz tlačítkem +.</li>`}
+              : `<li class="empty-slot">${esc(t("section.empty"))}</li>`}
     </ul>
     ${(rest > 0 || isOpen) ? `<div class="section-foot">
       <button class="expand" data-act="toggle" data-s="${esc(section.id)}">
-        ${isOpen ? "▲ Sbalit" : `▼ Rozbalit (+${rest})`}
+        ${esc(isOpen ? t("section.collapse") : t("section.expand", { n:rest }))}
       </button></div>` : ""}
   </article>`;
 }
@@ -1411,13 +1944,13 @@ function renderBoard(){
   const head = document.getElementById("pageHead");
   const total = page.sections.reduce((a,s)=>a+s.links.length,0);
   head.innerHTML = `<h1>${esc(page.name)}</h1>
-    <span class="eyebrow">${page.sections.length} sekcí · ${total} odkazů</span>`;
+    <span class="eyebrow">${esc(tn("count.sections", page.sections.length))} · ${esc(tn("count.links", total))}</span>`;
 
   const view = document.getElementById("view");
   if(!page.sections.length){
-    view.innerHTML = `<div class="empty"><h2 style="margin:0;font-size:17px">Zatím žádná sekce</h2>
-      <p>Sekce je sloupec tlačítek. Založ první a začni plnit odkazy.</p>
-      <button class="btn primary" data-act="add-section"><span class="plus">+</span> Přidat sekci</button></div>`;
+    view.innerHTML = `<div class="empty"><h2 style="margin:0;font-size:17px">${esc(t("board.empty.title"))}</h2>
+      <p>${esc(t("board.empty.text"))}</p>
+      <button class="btn primary" data-act="add-section"><span class="plus">+</span> ${esc(t("board.empty.button"))}</button></div>`;
     return;
   }
   view.innerHTML = `<div class="board">${page.sections.map(s => sectionHtml(page, s)).join("")}</div>`;
@@ -1432,20 +1965,20 @@ function renderResults(){
   })));
 
   const head = document.getElementById("pageHead");
-  head.innerHTML = `<h1>Hledání</h1><span class="eyebrow">${hits.length} nalezeno · Enter otevře první</span>`;
+  head.innerHTML = `<h1>${esc(t("search.title"))}</h1><span class="eyebrow">${esc(tn("search.found", hits.length))}</span>`;
 
   const view = document.getElementById("view");
   if(!hits.length){
-    view.innerHTML = `<div class="empty"><h2 style="margin:0;font-size:17px">Nic k „${esc(query)}“</h2>
-      <p>Zkus kratší výraz, nebo z toho rovnou udělej nový odkaz.</p>
-      <button class="btn primary" data-act="add-link"><span class="plus">+</span> Přidat odkaz</button></div>`;
+    view.innerHTML = `<div class="empty"><h2 style="margin:0;font-size:17px">${esc(t("search.none.title", { query }))}</h2>
+      <p>${esc(t("search.none.text"))}</p>
+      <button class="btn primary" data-act="add-link"><span class="plus">+</span> ${esc(t("search.none.button"))}</button></div>`;
     return;
   }
   const hi = t => esc(t).replace(new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"), "<mark>$1</mark>");
   view.innerHTML = `<div class="results">${hits.map(({p,s,l},i)=>`
     <a class="result${i===0?" hit":""}${safeHref(l.url)?"":" blocked"}" ${hrefAttrs(l.url)}>
       ${faviconHtml(l.url, l.label)}
-      <span class="label">${hi(l.label)}</span>${safeHref(l.url)?"":BLOCKED_TAG}
+      <span class="label">${hi(l.label)}</span>${safeHref(l.url)?"":blockedTag()}
       <span class="where">${esc(p.name)} › ${esc(s.name)}</span>
     </a>`).join("")}</div>`;
 }
@@ -1606,7 +2139,7 @@ function dropLink(toPage, toSection, index){
   toSection.links.splice(pos, 0, link);
 
   save(); render();
-  if(toPage.id !== fromPage.id) toast(`Přesunuto na „${toPage.name} › ${toSection.name}“`);
+  if(toPage.id !== fromPage.id) toast(t("toast.movedTo", { page:toPage.name, section:toSection.name }));
 }
 
 /* ==============================================================
@@ -1634,21 +2167,21 @@ document.getElementById("addPage").onclick    = ()=>actionAddPage();
 
 document.getElementById("more").onclick = async ()=>{
   const r = await openForm({
-    eyebrow:"Další akce", title:"Co chceš udělat?",
-    fields:[{ name:"what", label:"Akce", type:"select", value:"rename",
+    eyebrow:t("topbar.more"), title:t("menu.title"),
+    fields:[{ name:"what", label:t("menu.field"), type:"select", value:"rename",
       options:[
-        { value:"paste",     label:"Rychlé vložení ze schránky" },
-        { value:"bookmarks", label:"Importovat záložky prohlížeče (HTML)" },
-        { value:"marklet",   label:"Bookmarklet „Přidat aktuální stránku“" },
-        { value:"rename",    label:"Upravit tuto podstránku (název, pořadí)" },
-        { value:"delete",    label:"Smazat tuto podstránku" },
-        { value:"file",      label:"Změnit datový soubor" },
-        { value:"detach",    label:"Odpojit datový soubor" },
-        { value:"export",    label:"Exportovat data (JSON)" },
-        { value:"import",    label:"Importovat data (JSON)" },
-        { value:"settings",  label:"Nastavení…" }
+        { value:"paste",     label:t("menu.paste") },
+        { value:"bookmarks", label:t("menu.bookmarks") },
+        { value:"marklet",   label:t("menu.bookmarklet") },
+        { value:"rename",    label:t("menu.rename") },
+        { value:"delete",    label:t("menu.delete") },
+        { value:"file",      label:t("menu.file") },
+        { value:"detach",    label:t("menu.detach") },
+        { value:"export",    label:t("menu.export") },
+        { value:"import",    label:t("menu.import") },
+        { value:"settings",  label:t("menu.settings") }
       ]}],
-    submitLabel:"Provést"
+    submitLabel:t("menu.submit")
   });
   if(!r) return;
   ({
@@ -1679,13 +2212,34 @@ document.addEventListener("keydown", e=>{
 });
 
 /* ==============================================================
+   JAZYK
+   ============================================================== */
+/** Nastaví jazyk z nastavení, přeloží statické texty, chip a proužek a překreslí. Bez obnovení stránky. */
+function applyLanguage(){
+  lang = resolveLang(settings.lang);
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+  document.querySelectorAll("[data-i18n-title]").forEach(el => { el.title = t(el.dataset.i18nTitle); });
+  document.querySelectorAll("[data-i18n-aria-label]").forEach(el => { el.setAttribute("aria-label", t(el.dataset.i18nAriaLabel)); });
+  renderChip();
+  renderBanner();
+  render();
+}
+
+/* ==============================================================
    START
    ============================================================== */
 (async function init(){
   activePageId = homePage().id;
-  render();                 // hned něco ukaž, ať okno není prázdné
+  applyLanguage();          // jazyk hned (výchozí angličtina) a první vykreslení, ať okno není prázdné
+  const blank = state, blankJson = JSON.stringify(state);
   settings = await loadSettings();   // nastavení prohlížeče; při chybě zůstane výchozí
-  if(Object.keys(DEFAULT_SETTINGS).some(k => settings[k] !== DEFAULT_SETTINGS[k])) render();
+  if(resolveLang(settings.lang) !== lang){
+    // nedotčený prázdný stav vznikl ještě v angličtině — založ ho znovu v jazyce z nastavení
+    if(state === blank && JSON.stringify(state) === blankJson){ state = blankState(); activePageId = homePage().id; }
+    applyLanguage();
+  }else if(Object.keys(DEFAULT_SETTINGS).some(k => settings[k] !== DEFAULT_SETTINGS[k])) render();
   await initStorage();      // pak dolož obsah ze souboru
   activePageId = pageById(activePageId) ? activePageId : homePage().id;
   render();
