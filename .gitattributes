@@ -1,0 +1,4 @@
+# Konce řádků v repu vždy LF
+* text=auto eol=lf
+# Binární soubory
+*.png binary
