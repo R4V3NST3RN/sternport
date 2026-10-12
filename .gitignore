@@ -2,3 +2,8 @@
 sternport.json
 rozcestnik.json
 bookmarks*.html
+
+# Testy v prohlížeči (tests/browser)
+tests/browser/node_modules/
+tests/browser/test-results/
+tests/browser/playwright-report/
