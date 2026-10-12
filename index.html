@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sxU4R3klOz7WVppyUfLqaw+UfpQshU89WSvDZPbzoOw='; style-src 'unsafe-inline'; img-src 'self' data: https://www.google.com/s2/favicons https://*.gstatic.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SternPort</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23080f1c'/%3E%3Cpath d='M16 4l3.5 8.2 8.5.8-6.4 5.7 1.9 8.5L16 22.6 8.5 27.2l1.9-8.5L4 13l8.5-.8z' fill='%234fd8c8'/%3E%3C/svg%3E">
@@ -294,6 +295,10 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent)}
   color:var(--warn); font-size:13px;
 }
 
+/* oznámení místo aplikace, když je stránka vložená do rámce (FRAME GUARD) */
+.framed{padding:24px 20px; max-width:640px}
+.framed a{color:var(--accent); text-decoration:underline; word-break:break-all}
+
 @media (max-width:760px){
   .brand b{display:none}
   .panel .txt{display:none}
@@ -340,6 +345,26 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 <dialog id="dlg"></dialog>
 
 <script>
+/* === FRAME GUARD === */
+/* Pojistka proti vložení do rámce: <meta> CSP neumí frame-ancestors a GitHub Pages neumí hlavičky.
+   Běží jako první — před IndexedDB, posluchači i vykreslením; texty schválně mimo I18N. */
+if(window.top !== window.self){
+  const note = (lang, text) => {
+    const p = document.createElement("p"), a = document.createElement("a");
+    p.lang = lang;
+    a.href = location.href; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = location.href;
+    p.append(text, a);
+    return p;
+  };
+  const box = document.createElement("div");
+  box.className = "framed";
+  box.append(note("en", "SternPort can't run embedded in another page. Open it directly: "),
+             note("cs", "SternPort nejde spustit vložený do jiné stránky. Otevři ho přímo: "));
+  document.body.replaceChildren(box);
+  throw new Error("SternPort: embedded in a frame — stopped");
+}
+/* === END FRAME GUARD === */
+
 /* ==============================================================
    ÚLOŽIŠTĚ — data leží v JSON souboru ve tvé složce.
    Zápis jde přes File System Access API, odkaz na soubor
@@ -2181,8 +2206,7 @@ function faviconHtml(url, label){
   const initial = esc((label||h||"?").trim().charAt(0) || "?");
   if(!h || !settings.favicons || !safeHref(url)) return `<span class="fav">${initial}</span>`;
   return `<span class="fav">${initial}</span>
-    <img class="fav" alt="" src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(h)}"
-         onload="this.previousElementSibling.remove()" onerror="this.remove()">`;
+    <img class="fav" alt="" src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(h)}">`;
 }
 
 const blockedTag = () => `<span class="blocked-tag">${esc(t("link.blocked"))}</span>`;
@@ -2456,6 +2480,15 @@ function dropLink(toPage, toSection, index){
 /* ==============================================================
    UDÁLOSTI
    ============================================================== */
+// ikony webů: load/error nebublají — zachytí je fáze capture na dokumentu (dřív inline onload/onerror)
+const isFavImg = el => el instanceof HTMLImageElement && el.classList.contains("fav");
+document.addEventListener("load", e=>{
+  if(!isFavImg(e.target)) return;
+  const letter = e.target.previousElementSibling;
+  if(letter && letter.matches("span.fav")) letter.remove();
+}, true);
+document.addEventListener("error", e=>{ if(isFavImg(e.target)) e.target.remove(); }, true);
+
 document.addEventListener("click", e=>{
   const btn = e.target.closest("[data-act]");
   if(!btn) return;
