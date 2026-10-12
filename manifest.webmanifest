@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "name": "SternPort",
+  "short_name": "SternPort",
+  "description": "Personal link launcher that keeps its data in a JSON file in your folder.",
+  "lang": "en",
+  "display": "standalone",
+  "background_color": "#080f1c",
+  "theme_color": "#080f1c",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
