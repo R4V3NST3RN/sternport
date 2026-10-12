@@ -1,6 +1,6 @@
 # Manual test checklist
 
-The automated tests (`node --test`) cover the pure functions. This checklist covers what only a real browser can show: the File System Access API, permission prompts, the data file on disk and the UI. Run it in Chrome before every release.
+The automated tests (`node --test`) cover the pure functions. `tools/test-browser.sh` covers the frame guard, the CSP and the manifest in a real browser (Playwright with your installed Chrome). This checklist covers what only a real browser can show by hand: the File System Access API, permission prompts, the data file on disk and the UI. Run it in Chrome before every release.
 
 ## Setup
 
@@ -19,7 +19,7 @@ The automated tests (`node --test`) cover the pure functions. This checklist cov
 4. Open DevTools → Console and set the filter to `-gstatic` (hides 404s from site icons, if they are on).
 5. After every change to `index.html`, hard-reload with **Ctrl+Shift+R**.
 
-**Clean browser session** (needed for permission tests): remove `localhost:8080` at `chrome://settings/content/filesystem`, close all Chrome windows and check that `pgrep -l chrome` prints nothing. Chrome remembers a granted or denied permission until the browser is closed.
+**Clean browser session** (needed for permission tests): remove `localhost:8080` at `chrome://settings/content/filesystem`, close all Chrome windows and check that `pgrep -x chrome` prints nothing. Chrome remembers a granted or denied permission until the browser is closed.
 
 Below, `data.json` means `~/sternport-test/data.json`.
 
@@ -111,6 +111,15 @@ Check in a locked state (Awaiting permission, Read only, Read failed with Try ag
 ## 12. Real bookmarks (before a release)
 
 - [ ] Export bookmarks from Chrome (Bookmark manager → ⋮ → Export bookmarks) and import them into a **copy** of your data with both folder options. Check that pages, sections and link counts look right. Never commit the exported `bookmarks*.html` (it is in `.gitignore`).
+
+## 13. Online version (after each release)
+
+Automated tests cover the frame guard, CSP and the manifest. Check by hand only what they can't:
+
+- [ ] Chrome: open https://sternport.ravenstern.com/ and reload with Ctrl+Shift+R. The tab shows the star icon and the console (filter `-gstatic`) is clean.
+- [ ] Install the app (install icon in the address bar). It opens in its own window with the star icon.
+- [ ] In the installed app, connect a test data file from `~/sternport-test`. Close Chrome completely (`pgrep -x chrome` prints nothing) and start the app again: the file is connected without a permission prompt.
+- [ ] Edge on Windows (if available): open the address, install the app, connect a file, add a link.
 
 ## Clean up
 

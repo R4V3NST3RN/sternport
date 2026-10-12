@@ -1,6 +1,8 @@
 # SternPort
 
-Osobní rozcestník odkazů – náhrada záložek prohlížeče v jediném HTML souboru. Odkazy třídíte do podstránek a sekcí a data zůstávají v obyčejném JSON souboru na vašem disku. Žádný server, účet ani sestavování.
+Osobní rozcestník odkazů – náhrada záložek prohlížeče v jediném HTML souboru. Odkazy třídíte do podstránek a sekcí a data zůstávají v obyčejném JSON souboru na vašem disku. Žádný backend, účet ani sestavování.
+
+**Online:** **https://sternport.ravenstern.com/** – nebo si ho spusťte na vlastním počítači (viz [Spuštění na vlastním počítači](#spuštění-na-vlastním-počítači)).
 
 [English](README.md) · **Česky**
 
@@ -16,15 +18,29 @@ Osobní rozcestník odkazů – náhrada záložek prohlížeče v jediném HTML
 
 ## Požadavky
 
-- Prohlížeč založený na Chromiu (Chrome, Edge). Zápis do souboru používá File System Access API.
+- Prohlížeč založený na Chromiu: Chrome nebo Edge (Edge je součástí Windows 10 a 11). Zápis do souboru používá File System Access API.
 - Firefox a Safari aplikaci spustí, ale data drží jen v otevřeném okně (viz Omezení).
-- Lokální webový server, stačí Python 3.
+- Jen pro spuštění na vlastním počítači: lokální webový server, stačí Python 3.
 
-## Spuštění
+## Online
+
+1. Otevřete **https://sternport.ravenstern.com/** v Chromu nebo v Edgi.
+2. Volitelně ho nainstalujte jako aplikaci – ikonou instalace vpravo v adresním řádku nebo z menu prohlížeče. Aplikace se pak otevírá ve vlastním okně a prohlížeč si trvale pamatuje přístup k datovému souboru, takže ho po restartu nepotvrzujete.
+3. Zvolte datový soubor (viz [Datový soubor](#datový-soubor)).
+
+Dobré vědět:
+
+- K otevření aplikace potřebujete internet. Datový soubor zůstává na vašem disku a nikam se neposílá (jen ikony webů, pokud je zapnete, posílají Googlu domény odkazů – viz Soukromí a bezpečnost).
+- Online je vždy jen poslední verze. Starší verze najdete na stránce [Releases](https://github.com/R4V3NST3RN/sternport/releases).
+- Pro prohlížeč je každá adresa a každý prohlížeč samostatná aplikace. Online verze, lokální kopie, Chrome i Edge si pamatují vlastní nastavení a datový soubor. Stejný datový soubor můžete připojit ve všech.
+
+## Spuštění na vlastním počítači
+
+Stáhněte `sternport.zip` z [posledního vydání](https://github.com/R4V3NST3RN/sternport/releases/latest) a rozbalte ho (vytvoří složku `sternport`), nebo si repo naklonujte. Pak v té složce spusťte lokální server:
 
 ```
-git clone https://github.com/R4V3NST3RN/sternport.git
-cd sternport
+cd sternport        # po rozbalení ZIPu
+# nebo: git clone https://github.com/R4V3NST3RN/sternport.git && cd sternport
 python3 -m http.server 8080 --bind 127.0.0.1
 ```
 
@@ -35,6 +51,7 @@ Proč server a proč právě tahle adresa:
 - Zápis do souboru prohlížeč povolí jen v zabezpečeném kontextu. `http://localhost` jím je, otevření přes `file://` ani adresa `0.0.0.0` ne.
 - `--bind 127.0.0.1` drží server jen na vašem počítači, nikdo z místní sítě se k němu nepřipojí.
 - Nastavení a zapamatovaný datový soubor patří ke konkrétní adrese. `localhost:8080` a `127.0.0.1:8080` jsou pro prohlížeč dvě různé aplikace, používejte proto vždy stejnou adresu.
+- Server zpřístupní prohlížeči každý soubor ve složce. Datový soubor proto mějte jinde (třeba v Dokumentech), ne ve složce aplikace.
 
 ## Datový soubor
 
@@ -45,17 +62,15 @@ Při prvním spuštění zvolte, kde budou data:
 
 > ⚠️ Když v dialogu **Create new** (Založit nový) vyberete existující soubor a potvrdíte jeho nahrazení, Chrome ho vyprázdní dřív, než ho aplikace stihne přečíst. Data v něm se ztratí. Pro existující data vždy použijte **Open existing** (Otevřít existující).
 
-Na vyzkoušení si zkopírujte ukázkový soubor a otevřete kopii:
+Na vyzkoušení si zkopírujte ukázkový soubor mimo složku aplikace a otevřete kopii:
 
 ```
-cp sternport.example.json sternport.json
+cp sternport.example.json ~/Documents/sternport.json
 ```
-
-`sternport.json` je v `.gitignore`, takže vaše data ve složce repa se omylem necommitnou.
 
 Každá změna se do souboru uloží automaticky během chvilky. Soubor je čitelný JSON – můžete ho zálohovat nebo verzovat v gitu. Prohlížeč si pamatuje jen odkaz na soubor (v IndexedDB), ne data.
 
-Po restartu prohlížeče se přístup k souboru potvrzuje jedním kliknutím (proužek s tlačítkem **Connect file** (Připojit soubor)). Chrome může nabídnout trvalé povolení, spravuje se v `chrome://settings/content/filesystem`.
+Po restartu prohlížeče se přístup k souboru potvrzuje jedním kliknutím (proužek s tlačítkem **Connect file** (Připojit soubor)). Nainstalovaná aplikace si přístup pamatuje trvale (viz [Online](#online)). V prohlížeči může trvalé povolení nabídnout i Chrome, spravuje se v `chrome://settings/content/filesystem`.
 
 ### Stavy souboru
 
@@ -132,10 +147,13 @@ Záložky nejdřív exportujte – Chrome: Správce záložek → ⋮ → Export
 
 ## Soukromí a bezpečnost
 
-- Data zůstávají ve vašem souboru a ve vašem prohlížeči. Aplikace nemá server ani účet.
+- Data zůstávají ve vašem souboru a ve vašem prohlížeči. Aplikace nemá backend ani účet.
 - **Site icons** (Ikony webů) v Settings (Nastavení) se načítají ze služby Google pro favicony, Google tak vidí domény vašich odkazů. Proto jsou ve výchozím stavu vypnuté. Kromě nich aplikace nic z internetu nenačítá.
 - Odkazy se schématy `javascript:`, `data:`, `vbscript:` a `blob:` se nikdy nespustí, zobrazí se jako zablokované. Ostatní schémata (`mailto:`, `vscode://`, `obsidian://` …) fungují.
 - Všechny texty z datového souboru se vykreslují jako text, nikdy jako HTML.
+- Online verze je statická stránka na GitHub Pages. Jako u každého webu GitHub vidí požadavky na stránku (IP adresu, prohlížeč). Aplikace nepoužívá cookies ani analytiku.
+- Content Security Policy dovolí stránce spustit jen vlastní skript a nic dalšího z internetu nenačíst, kromě ikon webů, když jsou zapnuté.
+- V rámci cizí stránky se aplikace nespustí; místo toho ukáže odkaz, kterým ji otevřete přímo.
 
 ## Omezení
 
@@ -148,9 +166,12 @@ Záložky nejdřív exportujte – Chrome: Správce záložek → ⋮ → Export
 
 ## Vývoj
 
-- Celá aplikace je v `index.html` – bez sestavování a bez závislostí.
-- Testy: `node --test` z kořene repa (Node 20+). Pokrývají čisté funkce (kontrola dat a adres, nastavení, plurály), slovník překladů, zvýrazňování v hledání a ukázková data v `tests/fixtures/`.
-- Ruční checklist pro Chrome (přístup k souboru, oprávnění, UI): [tests/MANUAL.md](tests/MANUAL.md) – je v angličtině.
+- Aplikace je `index.html`. `manifest.webmanifest` a `icons/` jsou potřeba jen pro instalaci jako aplikace. Bez sestavování a bez závislostí za běhu.
+- Po každé změně skriptu v `index.html` aktualizujte jeho hash v Content Security Policy: `node tools/csp-hash.mjs --write`. Bez toho prohlížeč aplikaci nespustí a testy selžou.
+- Testy: `node --test` z kořene repa (Node 20+), bez závislostí. Pokrývají čisté funkce (kontrola dat a adres, nastavení, plurály), slovník překladů, zvýrazňování v hledání, ukázková data v `tests/fixtures/` a hash CSP.
+- Testy v prohlížeči (pojistka proti rámci, CSP, manifest): `tools/test-browser.sh`. Používají Playwright z `tests/browser/` (nainstaluje se při prvním spuštění) s nainstalovaným Chromem, jedním workerem a limitem paměti 2 GB (Linux se systemd).
+- Ruční checklist pro Chrome (přístup k souboru, oprávnění, UI, online verze): [tests/MANUAL.md](tests/MANUAL.md) – je v angličtině.
+- Vydání: `tools/release.sh vX.Y.Z [--dry-run]` z čistého pracovního stromu s pushnutým anotovaným tagem. Zpráva tagu se stane textem vydání. Skript připojí `sternport.zip` a vydání publikuje. Publikování nasadí aplikaci na GitHub Pages.
 
 ## Licence
 

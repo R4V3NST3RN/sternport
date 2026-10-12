@@ -1,6 +1,8 @@
 # SternPort
 
-A personal link hub – a replacement for browser bookmarks in a single HTML file. Sort links into pages and sections; the data stays in a plain JSON file on your disk. No server, no account, no build step.
+A personal link hub – a replacement for browser bookmarks in a single HTML file. Sort links into pages and sections; the data stays in a plain JSON file on your disk. No backend, no account, no build step.
+
+**Use it online:** **https://sternport.ravenstern.com/** – or run it on your own computer (see [Run locally](#run-locally)).
 
 **English** · [Česky](README.cs.md)
 
@@ -16,15 +18,29 @@ A personal link hub – a replacement for browser bookmarks in a single HTML fil
 
 ## Requirements
 
-- A Chromium-based browser (Chrome, Edge). Writing to the file uses the File System Access API.
+- A Chromium-based browser: Chrome or Edge (Edge is part of Windows 10 and 11). Writing to the file uses the File System Access API.
 - Firefox and Safari run the app, but keep the data only in the open window (see Limitations).
-- A local web server – Python 3 is enough.
+- Only for running it locally: a local web server – Python 3 is enough.
 
-## Getting started
+## Use online
+
+1. Open **https://sternport.ravenstern.com/** in Chrome or Edge.
+2. Optional: install it as an app – use the install icon at the right end of the address bar, or the browser menu. The app then opens in its own window, and the browser keeps its access to your data file, so you don't confirm it after every restart.
+3. Choose your data file (see [The data file](#the-data-file)).
+
+Good to know:
+
+- You need internet to open the app. Your data file stays on your disk and is never sent anywhere (only site icons, if you switch them on, send your links' domains to Google – see Privacy and security).
+- Online there is always only the latest version. Older versions are on the [Releases](https://github.com/R4V3NST3RN/sternport/releases) page.
+- To the browser, every address and every browser is a separate app. The online version, a local copy, Chrome and Edge each remember their own settings and data file. You can connect the same data file in all of them.
+
+## Run locally
+
+Download `sternport.zip` from the [latest release](https://github.com/R4V3NST3RN/sternport/releases/latest) and unpack it (it creates a `sternport` folder), or clone the repo. Then start a local server in that folder:
 
 ```
-git clone https://github.com/R4V3NST3RN/sternport.git
-cd sternport
+cd sternport        # after unpacking the ZIP
+# or: git clone https://github.com/R4V3NST3RN/sternport.git && cd sternport
 python3 -m http.server 8080 --bind 127.0.0.1
 ```
 
@@ -35,6 +51,7 @@ Why a server, and why this exact address:
 - Browsers allow writing to a file only in a secure context. `http://localhost` is one; opening the file via `file://` or using `0.0.0.0` is not.
 - `--bind 127.0.0.1` keeps the server on your computer; nobody on your local network can reach it.
 - Settings and the remembered data file belong to the exact address. `localhost:8080` and `127.0.0.1:8080` are two different apps to the browser, so always use the same one.
+- The server makes every file in the folder available to the browser. Keep your data file somewhere else (e.g. in Documents), not in the app folder.
 
 ## The data file
 
@@ -45,17 +62,15 @@ On first start, choose where the data lives:
 
 > ⚠️ If you pick an existing file in the **Create new** dialog and confirm replacing it, Chrome empties it before the app can read it – its data is lost. For existing data, always use **Open existing**.
 
-To try the app, copy the example file and open the copy:
+To try the app, copy the example file outside the app folder and open the copy:
 
 ```
-cp sternport.example.json sternport.json
+cp sternport.example.json ~/Documents/sternport.json
 ```
-
-`sternport.json` is in `.gitignore`, so your own data in the repo folder won't be committed by accident.
 
 Every change is saved to the file automatically within a moment. The file is readable JSON – back it up or keep it in git. The browser stores only a reference to the file (in IndexedDB), not the data.
 
-After a browser restart, access to the file is confirmed with one click (the banner with **Connect file**). Chrome may offer permanent access; manage it at `chrome://settings/content/filesystem`.
+After a browser restart, access to the file is confirmed with one click (the banner with **Connect file**). An installed app keeps the access permanently (see [Use online](#use-online)). In the browser, Chrome may offer permanent access too; manage it at `chrome://settings/content/filesystem`.
 
 ### File states
 
@@ -132,10 +147,13 @@ Export them first – Chrome: Bookmark manager → ⋮ → Export bookmarks; Fir
 
 ## Privacy and security
 
-- Your data stays in your file and your browser. The app has no server and no account.
+- Your data stays in your file and your browser. There is no backend and no account.
 - **Site icons** (Settings) are loaded from Google's favicon service, so Google sees the domains of your links. That's why they are off by default. Apart from them, the app loads nothing from the internet.
 - Links with `javascript:`, `data:`, `vbscript:` and `blob:` URLs never run – they are shown as blocked. Other schemes (`mailto:`, `vscode://`, `obsidian://`, …) work.
 - All text from the data file is rendered as text, never as HTML.
+- The online version is a static page on GitHub Pages. Like any website, GitHub sees requests for the page (IP address, browser). The app sets no cookies and has no analytics.
+- A Content Security Policy lets the page run only its own script and load nothing else from the internet, except site icons when they are switched on.
+- The app refuses to run inside a frame on another page; it shows a link to open it directly instead.
 
 ## Limitations
 
@@ -148,9 +166,12 @@ Export them first – Chrome: Bookmark manager → ⋮ → Export bookmarks; Fir
 
 ## Development
 
-- The whole app is `index.html` – no build step, no dependencies.
-- Tests: `node --test` from the repo root (Node 20+). They cover the pure functions (data and URL validation, settings, plurals), the translation dictionary, search highlighting and the sample data in `tests/fixtures/`.
-- Manual checklist for Chrome (file access, permissions, UI): [tests/MANUAL.md](tests/MANUAL.md).
+- The app is `index.html`. `manifest.webmanifest` and `icons/` are only needed to install it as an app. No build step, no runtime dependencies.
+- After any change to the script in `index.html`, update its hash in the Content Security Policy: `node tools/csp-hash.mjs --write`. Without it the browser won't run the app, and the tests fail.
+- Tests: `node --test` from the repo root (Node 20+), no dependencies. They cover the pure functions (data and URL validation, settings, plurals), the translation dictionary, search highlighting, the sample data in `tests/fixtures/` and the CSP hash.
+- Browser tests (frame guard, CSP, manifest): `tools/test-browser.sh`. They use Playwright from `tests/browser/` (installed on first run) with your installed Chrome, one worker and a 2 GB memory limit (Linux with systemd).
+- Manual checklist for Chrome (file access, permissions, UI, the online version): [tests/MANUAL.md](tests/MANUAL.md).
+- Releases: `tools/release.sh vX.Y.Z [--dry-run]`, from a clean working tree with a pushed annotated tag. The tag message becomes the release notes. The script attaches `sternport.zip` and publishes the release. Publishing deploys the app to GitHub Pages.
 
 ## License
 
